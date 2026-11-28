@@ -53,7 +53,9 @@ jobs:
             sleep 1
           done
           test -s "$MAQTOOP_MERCHANT_RUNTIME"
-          (cd apps/merchant && flutter test --machine) > "$RUNNER_TEMP/merchant-tests.jsonl"
+          # Dependencies were resolved above with the enforced lockfile. Keep
+          # pub's progress text out of the strict machine-readable test report.
+          (cd apps/merchant && flutter test --no-pub --machine) > "$RUNNER_TEMP/merchant-tests.jsonl"
           node scripts/ci/merchant-report.mjs "$RUNNER_TEMP/merchant-tests.jsonl"
           # Credentials and fixture diagnostics stay private and are never uploaded.
   merchant-windows:
