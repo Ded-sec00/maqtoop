@@ -26,6 +26,8 @@ jobs:
           repository: flutter/flutter
           ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
           path: .ci-flutter
+          # Flutter derives its semantic version from Git tags/history.
+          fetch-depth: 0
           persist-credentials: false
       - run: echo "$GITHUB_WORKSPACE/.ci-flutter/bin" >> "$GITHUB_PATH"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -71,6 +73,7 @@ jobs:
           repository: flutter/flutter
           ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
           path: .ci-flutter
+          fetch-depth: 0
           persist-credentials: false
       - run: '"$env:GITHUB_WORKSPACE/.ci-flutter/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
       - run: flutter config --enable-windows-desktop
