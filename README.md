@@ -14,6 +14,8 @@
 
 تتوفر مصادر خيارات مستقلة عن المسودات: فروع التاجر المخول بها حاليًا، وقائمة التجار وفروع التاجر المحدد للإدارة فقط، مع بحث وصفحات وفحص الصلاحيات بعد الانتظار؛ [العقد](docs/design/CATALOG_OPTIONS_API.md). لا تغيّر قفل النشر والبيع.
 
+أول تطبيق Flutter أصلي للتاجر في [apps/merchant](apps/merchant/README.md): تسجيل الدخول والفروع المخولة والمسودات والتفاصيل والصور الخاصة. القبول الحالي على Windows؛ [دليل الفحوص](docs/verification/MERCHANT_WINDOWS_READ.md). لا يفتح النشر أو البيع.
+
 يوجد نموذج PostgreSQL تجريبي واختبارات تشغيل في [db/first_purchase](db/first_purchase/README.md). تفاصيل الحالة والفحوص في [تقرير المراجعة](docs/verification/FIRST_PURCHASE_REVIEW.md).
 
 تشغيل الاختبارات الآلي وشروط النجاح وحماية الدمج موضحة في [دليل CI](docs/operations/CI.md).

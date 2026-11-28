@@ -1,0 +1,86 @@
+name: Merchant native app
+
+on:
+  push:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  merchant-tests:
+    name: Merchant Flutter + HTTP
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out official Flutter 3.50.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: flutter/flutter
+          ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          path: .ci-flutter
+          # Flutter derives its semantic version from Git tags/history.
+          fetch-depth: 0
+          persist-credentials: false
+      - run: echo "$GITHUB_WORKSPACE/.ci-flutter/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix db/first_purchase
+      - run: node --test scripts/ci/merchant-report.test.mjs
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/merchant
+      - run: flutter analyze
+        working-directory: apps/merchant
+      - name: Test Flutter with real isolated PostgreSQL and HTTP
+        run: |
+          set -euo pipefail
+          export MAQTOOP_MERCHANT_RUNTIME="$RUNNER_TEMP/merchant-runtime.json"
+          node scripts/dev/merchant-sandbox.mjs --runtime-file "$MAQTOOP_MERCHANT_RUNTIME" > "$RUNNER_TEMP/merchant-sandbox.log" 2>&1 &
+          fixture_pid=$!
+          trap 'kill -TERM "$fixture_pid" 2>/dev/null || true; wait "$fixture_pid" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 90); do
+            test -s "$MAQTOOP_MERCHANT_RUNTIME" && break
+            kill -0 "$fixture_pid" || { echo 'Isolated fixture exited before readiness'; exit 1; }
+            sleep 1
+          done
+          test -s "$MAQTOOP_MERCHANT_RUNTIME"
+          # Dependencies were resolved above with the enforced lockfile. Keep
+          # pub's progress text out of the strict machine-readable test report.
+          (cd apps/merchant && flutter test --no-pub --machine) > "$RUNNER_TEMP/merchant-tests.jsonl"
+          node scripts/ci/merchant-report.mjs "$RUNNER_TEMP/merchant-tests.jsonl"
+          # Credentials and fixture diagnostics stay private and are never uploaded.
+  merchant-windows:
+    name: Merchant Windows build
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out official Flutter 3.50.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: flutter/flutter
+          ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          path: .ci-flutter
+          fetch-depth: 0
+          persist-credentials: false
+      - run: '"$env:GITHUB_WORKSPACE/.ci-flutter/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append'
+      - run: flutter config --enable-windows-desktop
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/merchant
+      - name: Build native Windows release
+        run: flutter build windows --release
+        working-directory: apps/merchant
