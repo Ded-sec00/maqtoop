@@ -55,7 +55,9 @@ jobs:
           test -s "$MAQTOOP_MERCHANT_RUNTIME"
           # Dependencies were resolved above with the enforced lockfile. Keep
           # pub's progress text out of the strict machine-readable test report.
-          (cd apps/merchant && flutter test --no-pub --machine) > "$RUNNER_TEMP/merchant-tests.jsonl"
+          # Live suites use shared revocation/expiry controls; run test files
+          # sequentially to prevent one suite invalidating another's sessions.
+          (cd apps/merchant && flutter test --concurrency=1 --no-pub --machine) > "$RUNNER_TEMP/merchant-tests.jsonl"
           node scripts/ci/merchant-report.mjs "$RUNNER_TEMP/merchant-tests.jsonl"
           # Credentials and fixture diagnostics stay private and are never uploaded.
   merchant-windows:

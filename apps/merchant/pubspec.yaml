@@ -1,5 +1,5 @@
 name: maqtoop_merchant
-description: Native Maqtoop merchant internal catalog reader.
+description: Native Maqtoop merchant internal catalog drafts.
 publish_to: none
 version: 0.1.0+1
 environment:
@@ -10,6 +10,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   material_ui: 1.11.1
+  file_selector: 1.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -13,6 +13,47 @@ class MerchantController extends ChangeNotifier {
     _heartbeat = Timer.periodic(heartbeat, (_) => unawaited(_revalidate()));
   }
   final MerchantApi _api;
+  MerchantApi get api => _api;
+  bool nativeFileDialogOpen = false;
+  Session? _dialogSession;
+  String? _dialogBranch;
+  void handleEditorFailure(Object failure, Session captured) {
+    if (identical(captured, _session)) _failure(failure, _auth);
+  }
+
+  Future<bool> revalidateEditingAccess() => _revalidate();
+  bool beginNativeFileDialog() {
+    if (_disposed ||
+        !signedIn ||
+        suspended ||
+        busy ||
+        selectedBranch == null ||
+        nativeFileDialogOpen) {
+      return false;
+    }
+    nativeFileDialogOpen = true;
+    _dialogSession = _session;
+    _dialogBranch = selectedBranch!.id;
+    _notify();
+    return true;
+  }
+
+  Future<bool> endNativeFileDialog() async {
+    final captured = _dialogSession, branch = _dialogBranch;
+    if (!nativeFileDialogOpen) return false;
+    final verified = await revalidateEditingAccess();
+    final accepted =
+        verified &&
+        identical(captured, _session) &&
+        branch == selectedBranch?.id &&
+        !suspended;
+    nativeFileDialogOpen = false;
+    _dialogSession = null;
+    _dialogBranch = null;
+    _notify();
+    return accepted;
+  }
+
   Timer? _heartbeat, _expiry;
   bool _disposed = false;
   int? _checkingAuth, _checkingScope;
@@ -56,6 +97,9 @@ class MerchantController extends ChangeNotifier {
   }
 
   void _clearScope() {
+    nativeFileDialogOpen = false;
+    _dialogSession = null;
+    _dialogBranch = null;
     _scope++;
     _listRequest++;
     _detailRequest++;

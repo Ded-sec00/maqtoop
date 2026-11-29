@@ -37,11 +37,12 @@ const postgres = new EmbeddedPostgres({ databaseDir: path.join(privateDir, 'data
   user: 'maq_fixture_owner', password: ownerPassword,
   initdbFlags: ['--encoding=UTF8', '--locale=C'], postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
   autoRehydrateSymlinks: true, onLog: message => logs.push(String(message)), onError: message => logs.push(String(message)) });
-let db, api, controller, closing = false;
+let db, locker, api, controller, closing = false;
 const credentials = {}, accounts = {}, tokens = {};
 async function close() {
   if (closing) return; closing = true;
   if (controller) await new Promise(resolve => { controller.close(resolve); controller.closeAllConnections(); });
+  await locker?.end().catch(() => {});
   await api?.close().catch(() => {});
   await db?.end().catch(() => {});
   await postgres.stop().catch(() => {});
@@ -54,6 +55,8 @@ try {
   await postgres.createDatabase(database);
   db = new Client({ host: '127.0.0.1', port, database, user: 'maq_fixture_owner', password: ownerPassword });
   await db.connect();
+  locker = new Client({ host: '127.0.0.1', port, database, user: 'maq_fixture_owner', password: ownerPassword });
+  await locker.connect();
   for (const file of ['schema.sql', 'security.sql', 'http.sql', 'accounts.sql', 'catalog_drafts.sql',
     'branch_permissions.sql', 'merchant_draft_list.sql', 'catalog_history.sql', 'admin_review_list.sql', 'catalog_options.sql']) {
     await db.query(await readFile(path.join(root, 'db/first_purchase', file), 'utf8'));
@@ -110,6 +113,14 @@ try {
     actors:Object.fromEntries(Object.values(credentials).map(c => [c.user,c])), serviceLogin:credentials.service.user,serviceToken,
     provider:{ baseUrl:'http://127.0.0.1:1',webhookSecret:secret() }, workerIntervalMs:0,catalog:{enabled:true},audit:()=>{} });
   await api.listen({host:'127.0.0.1',port:0});
+  const mutationRequests = {};
+  api.server.prependListener('request', req => {
+    if (['POST','PATCH'].includes(req.method) && req.url?.startsWith('/v1/merchant/catalog/')) {
+      const operation = req.url.endsWith('/submit') ? 'submit' : req.url.endsWith('/withdraw') ? 'withdraw'
+        : req.url==='/v1/merchant/catalog/media' ? 'upload' : req.url==='/v1/merchant/catalog/submissions' ? 'create' : 'update';
+      mutationRequests[operation]=(mutationRequests[operation]||0)+1;
+    }
+  });
   const apiUrl = 'http://127.0.0.1:' + api.server.address().port;
   async function request(method, route, token, body, extra = {}) {
     const response = await fetch(apiUrl + route, { method, headers: { 'content-type':'application/json',
@@ -127,6 +138,8 @@ try {
   for (const label of Object.keys(accounts)) await login(label);
   const merchantAccountId = (await db.query('select id::text from purchase_api.account where principal_login=$1', [credentials.merchant.user])).rows[0].id;
   const png = await sharp({create:{width:160,height:160,channels:3,background:'#216869'}}).png().toBuffer();
+  const pngPath = path.join(privateDir, 'synthetic-editor.png');
+  await writeFile(pngPath, png, {mode:0o600});
   const image = await request('POST','/v1/merchant/catalog/media',tokens.merchant,png,
     {'content-type':'image/png','x-catalog-branch-id':'1'});
   assert.equal(image.status,201, 'Synthetic private PNG upload failed');
@@ -165,19 +178,49 @@ try {
     assert.equal(result.status,200,'Admin branch test control failed'); return result.body;
   }
   const controlToken = secret();
+  let locked = false;
   let queue = Promise.resolve();
   controller = http.createServer((req,res) => {
     req.resume();
     const handle = async () => {
       if (req.headers.authorization !== 'Bearer '+controlToken) { res.writeHead(401); res.end(); return; }
       let output;
+      const url = new URL(req.url, 'http://127.0.0.1');
       if (req.method==='GET' && req.url==='/invariants') output=await invariants();
+      else if (req.method==='GET' && url.pathname==='/counts') {
+        output = {};
+        for (const table of ['submission','submission_revision','media_asset','audit_event']) {
+          output[table] = Number((await db.query('select count(*) as total from catalog.'+table)).rows[0].total);
+        }
+        output.stockMoneyUnchanged = baseline===await snapshot();
+        output.mutationRequests = {...mutationRequests};
+      } else if (req.method==='POST' && url.pathname==='/lock') {
+        assert.equal(locked, false, 'Only one isolated test lock at a time');
+        const operation=url.searchParams.get('operation'), key=url.searchParams.get('key'), id=url.searchParams.get('id')||'new';
+        assert(['draft/create','draft/update','draft/submit','draft/withdraw','media/create'].includes(operation));
+        assert(/^[A-Za-z0-9:._-]{1,200}$/.test(key));
+        assert(id==='new'||/^[a-f0-9-]{36}$/.test(id));
+        await locker.query('begin');
+        await locker.query('select pg_advisory_xact_lock(hashtextextended($1,0))',
+          [credentials.merchant.user+'|catalog|'+operation+'|'+id+'|'+key]);
+        locked=true;output={locked:true};
+      } else if (req.method==='GET' && url.pathname==='/waiting') {
+        output={waiting:Number((await db.query('select count(*) as total from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [locker.processID])).rows[0].total)};
+      } else if (req.method==='POST' && url.pathname==='/unlock') {
+        await locker.query('rollback');locked=false;output={unlocked:true};
+      }
       else if (req.method==='POST' && req.url==='/expire-session') {
         await db.query("update purchase_api.http_session set expires_at=clock_timestamp()-interval '1 second' where login=$1",[credentials.merchant.user]);
         output={expired:true};
       } else if (req.method==='POST' && req.url==='/revoke-branch') output=await branch(false);
       else if (req.method==='POST' && req.url==='/grant-branch') output=await branch(true);
+      else if (req.method==='POST' && req.url==='/disable-account') {
+        await login('admin');
+        assert.equal((await request('POST','/v1/accounts/'+merchantAccountId+'/disable',tokens.admin,{})).status,200);
+        output={disabled:true};
+      }
       else if (req.method==='POST' && req.url==='/reset') {
+        if (locked) {await locker.query('rollback');locked=false;}
         await db.query('delete from purchase_api.login_throttle');
         await login('admin');
         assert.equal((await request('POST','/v1/accounts/'+merchantAccountId+'/enable',tokens.admin,{})).status,200);
@@ -190,7 +233,7 @@ try {
   await new Promise((resolve,reject)=>{controller.once('error',reject);controller.listen(0,'127.0.0.1',resolve);});
   const controlUrl='http://127.0.0.1:'+controller.address().port;
   const runtime = {apiUrl,...accounts,merchantAccountId,branchId:'1',secondBranchId:'2',foreignBranchId:'3',
-    ownDraftId:ids[0],foreignDraftId:foreign.body.id,secondDraftId:second.body.id,assetId,controlUrl,controlToken,
+    ownDraftId:ids[0],foreignDraftId:foreign.body.id,secondDraftId:second.body.id,assetId,pngPath,controlUrl,controlToken,
     fixtureType:'real PostgreSQL + existing HTTP API; synthetic seed only',privateDirectory:privateDir};
   const checks=await invariants(); assert.equal(checks.publicationBlocked,true);assert.equal(checks.stockMoneyUnchanged,true);
   await writeFile(path.join(privateDir,'checks.json'),JSON.stringify(checks,null,2),{mode:0o600});
