@@ -14,7 +14,7 @@ export function verifyMerchantReport(rows) {
     }
     ids.add(row.testID);
   }
-  if (ids.size < 26) throw new Error('Merchant suite below the 26-test baseline (including real API test)');
+  if (ids.size < 61) throw new Error('Merchant suite below the 61-test baseline (including real API/editor tests)');
   return ids.size;
 }
 

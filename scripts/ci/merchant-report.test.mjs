@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { verifyMerchantReport } from './merchant-report.mjs';
 
 const valid = () => [
-  ...Array.from({ length: 26 }, (_, testID) => ({ type: 'testDone', testID, result: 'success', skipped: false, hidden: false })),
+  ...Array.from({ length: 61 }, (_, testID) => ({ type: 'testDone', testID, result: 'success', skipped: false, hidden: false })),
   { type: 'done', success: true },
 ];
-test('accepts the full successful merchant suite', () => assert.equal(verifyMerchantReport(valid()), 26));
+test('accepts the full successful merchant suite', () => assert.equal(verifyMerchantReport(valid()), 61));
 test('rejects zero tests', () => assert.throws(() => verifyMerchantReport([{ type: 'done', success: true }])));
 test('rejects missing completion', () => assert.throws(() => verifyMerchantReport(valid().slice(0, -1))));
 test('rejects a failed run', () => { const rows = valid(); rows.at(-1).success = false; assert.throws(() => verifyMerchantReport(rows)); });

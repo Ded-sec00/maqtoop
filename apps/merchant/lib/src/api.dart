@@ -43,6 +43,8 @@ class MerchantApi {
     Map<String, String>? query,
     Map<String, dynamic>? body,
     bool picture = false,
+    Uint8List? rawBody,
+    Map<String, String>? headers,
   }) async {
     HttpClientRequest? request;
     try {
@@ -62,6 +64,8 @@ class MerchantApi {
       if (token != null) {
         request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       }
+      headers?.forEach(request.headers.set);
+      if (rawBody != null) request.add(rawBody);
       if (body != null) {
         request.headers.contentType = ContentType.json;
         request.add(utf8.encode(jsonEncode(body)));
@@ -70,13 +74,34 @@ class MerchantApi {
         final response = await request!.close();
         if (response.statusCode < 200 || response.statusCode >= 300) {
           final status = response.statusCode;
+          var code = 'HTTP_ERROR';
+          if (status == 409) {
+            final errorBytes = BytesBuilder(copy: false);
+            await for (final chunk in response) {
+              if (errorBytes.length + chunk.length > 16384) break;
+              errorBytes.add(chunk);
+            }
+            try {
+              final candidate = jsonDecode(
+                utf8.decode(errorBytes.takeBytes()),
+              )['code'];
+              if (const [
+                'CATALOG_VERSION_CONFLICT',
+                'CATALOG_STATE_CONFLICT',
+                'IDEMPOTENCY_KEY_REUSED',
+                'CATALOG_POLICY_NOT_CONFIGURED',
+              ].contains(candidate)) {
+                code = candidate as String;
+              }
+            } catch (_) {}
+          }
           throw ApiException(
             status: status,
             code: status == 401
                 ? 'INVALID_SESSION'
                 : status == 403
                 ? 'ACCESS_DENIED'
-                : 'HTTP_ERROR',
+                : code,
             message: switch (status) {
               401 => 'بيانات الدخول غير صحيحة أو انتهت الجلسة.',
               403 => 'لا تملك صلاحية الوصول. حدّث قائمة الفروع.',
@@ -141,6 +166,7 @@ class MerchantApi {
     String? token,
     Map<String, String>? query,
     Map<String, dynamic>? body,
+    Map<String, String>? headers,
   }) async {
     final bytes = await _request(
       method,
@@ -148,6 +174,7 @@ class MerchantApi {
       token: token,
       query: query,
       body: body,
+      headers: headers,
     );
     try {
       return Map<String, dynamic>.from(jsonDecode(utf8.decode(bytes)) as Map);
@@ -255,6 +282,100 @@ class MerchantApi {
     token: token,
     picture: true,
   );
+  Future<DraftItem> createDraft(
+    String token,
+    Map<String, dynamic> content, {
+    required String key,
+  }) => _decode(
+    _json(
+      'POST',
+      ['v1', 'merchant', 'catalog', 'submissions'],
+      token: token,
+      body: content,
+      headers: {'Idempotency-Key': key},
+    ),
+    _draft,
+  );
+  Future<DraftItem> updateDraft(
+    String token,
+    String id,
+    Map<String, dynamic> content, {
+    required int expectedVersion,
+    required String key,
+  }) => _decode(
+    _json(
+      'PATCH',
+      ['v1', 'merchant', 'catalog', 'submissions', id],
+      token: token,
+      body: {...content, 'expectedVersion': expectedVersion},
+      headers: {'Idempotency-Key': key},
+    ),
+    _draft,
+  );
+  Future<DraftItem> submitDraft(
+    String token,
+    String id, {
+    required int expectedVersion,
+    required String key,
+  }) => _transition(token, id, 'submit', expectedVersion, key);
+  Future<DraftItem> withdrawDraft(
+    String token,
+    String id, {
+    required int expectedVersion,
+    required String key,
+  }) => _transition(token, id, 'withdraw', expectedVersion, key);
+  Future<DraftItem> _transition(
+    String token,
+    String id,
+    String action,
+    int version,
+    String key,
+  ) => _decode(
+    _json(
+      'POST',
+      ['v1', 'merchant', 'catalog', 'submissions', id, action],
+      token: token,
+      body: {'expectedVersion': version},
+      headers: {'Idempotency-Key': key},
+    ),
+    _draft,
+  );
+  Future<String> uploadImage(
+    String token,
+    String branchId,
+    Uint8List bytes, {
+    required String contentType,
+    required String key,
+  }) async {
+    if (!const ['image/png', 'image/jpeg'].contains(contentType) ||
+        bytes.isEmpty ||
+        bytes.length > 5 * 1024 * 1024) {
+      throw const ApiException(
+        code: 'INVALID_IMAGE',
+        message: 'اختر صورة PNG أو JPEG حتى 5MiB.',
+      );
+    }
+    final response = await _request(
+      'POST',
+      ['v1', 'merchant', 'catalog', 'media'],
+      token: token,
+      rawBody: bytes,
+      headers: {
+        'Content-Type': contentType,
+        'X-Catalog-Branch-Id': branchId,
+        'Idempotency-Key': key,
+      },
+    );
+    try {
+      return jsonDecode(utf8.decode(response))['assetId'] as String;
+    } catch (_) {
+      throw const ApiException(
+        code: 'INVALID_RESPONSE',
+        message: 'استجابة الخادم غير صالحة.',
+      );
+    }
+  }
+
   PageData<T> _page<T>(
     Map<String, dynamic> data,
     T Function(Map<String, dynamic>) parse,

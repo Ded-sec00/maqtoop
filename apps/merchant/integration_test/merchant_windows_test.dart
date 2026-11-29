@@ -114,6 +114,10 @@ void main() {
         350,
         scrollable: listScroll,
       );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('moreDrafts')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('moreDrafts')).hitTestable(), findsOneWidget);
       await tester.tap(find.byKey(const Key('moreDrafts')));
       await waitFor(
         () => !controller.listBusy && controller.drafts.length > 20,

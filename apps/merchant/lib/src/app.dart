@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'controller.dart';
+import 'draft_editor.dart';
+import 'draft_editor_panel.dart';
 
 const brandRed = Color(0xffe60022);
 const ink = Color(0xff171a20);
@@ -18,8 +20,9 @@ const stateLabels = <String, String>{
 };
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.controller});
+  const MyApp({super.key, this.controller, this.imagePicker});
   final MerchantController? controller;
+  final Future<PickedDraftImage?> Function()? imagePicker;
   @override
   State<MyApp> createState() => _MyAppState();
 }
@@ -68,6 +71,13 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final controller = _controller;
     if (controller == null || !controller.signedIn) return;
+    // The owned file dialog covers all private content. Its completion performs
+    // a fresh authorization check before accepting any selected bytes.
+    if (controller.nativeFileDialogOpen &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.resumed)) {
+      return;
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(controller.resume());
     } else {
@@ -124,7 +134,27 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     ),
     home: Builder(
       builder: (homeContext) => _controller?.signedIn == true
-          ? _MerchantHome(controller: _controller!)
+          ? Stack(
+              fit: StackFit.expand,
+              children: [
+                Offstage(
+                  offstage: _controller!.nativeFileDialogOpen,
+                  child: _MerchantHome(
+                    controller: _controller!,
+                    imagePicker: widget.imagePicker,
+                  ),
+                ),
+                if (_controller!.nativeFileDialogOpen)
+                  const Material(
+                    color: canvas,
+                    child: Center(
+                      child: Text(
+                        'اختيار صورة خاصة — نتحقق من الصلاحية عند العودة',
+                      ),
+                    ),
+                  ),
+              ],
+            )
           : _Login(
               controller: _controller,
               error: _configurationError,
@@ -402,8 +432,9 @@ class _LoginState extends State<_Login> {
 }
 
 class _MerchantHome extends StatefulWidget {
-  const _MerchantHome({required this.controller});
+  const _MerchantHome({required this.controller, this.imagePicker});
   final MerchantController controller;
+  final Future<PickedDraftImage?> Function()? imagePicker;
   @override
   State<_MerchantHome> createState() => _MerchantHomeState();
 }
@@ -414,15 +445,50 @@ class _MerchantHomeState extends State<_MerchantHome> {
   Timer? _branchDebounce;
   Timer? _draftDebounce;
   bool _detailRequested = false;
+  DraftEditorController? _editor;
   MerchantController get c => widget.controller;
   @override
   void didUpdateWidget(covariant _MerchantHome oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (c.detail == null && !c.detailBusy) _detailRequested = false;
+    if (_editor != null && !_editor!.active) _disposeEditor();
+  }
+
+  void _editorChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _disposeEditor() {
+    _editor?.removeListener(_editorChanged);
+    _editor?.dispose();
+    _editor = null;
+  }
+
+  void _startEditor([DraftItem? initial]) {
+    final branchId = c.selectedBranch?.id;
+    if (branchId == null || c.suspended) return;
+    _disposeEditor();
+    c.closeDetail();
+    _editor = DraftEditorController(
+      owner: c,
+      branchId: branchId,
+      initial: initial,
+    )..addListener(_editorChanged);
+    setState(() => _detailRequested = false);
+    unawaited(_editor!.loadImages());
+  }
+
+  void _closeEditor() {
+    _disposeEditor();
+    setState(() => _detailRequested = false);
+    if (c.selectedBranch != null && !c.suspended) {
+      unawaited(c.searchDrafts(c.query));
+    }
   }
 
   @override
   void dispose() {
+    _disposeEditor();
     _branchDebounce?.cancel();
     _draftDebounce?.cancel();
     _branchSearch.dispose();
@@ -448,6 +514,10 @@ class _MerchantHomeState extends State<_MerchantHome> {
   }
 
   Future<void> _refresh() async {
+    if (_editor != null) {
+      await c.revalidateEditingAccess();
+      return;
+    }
     _branchDebounce?.cancel();
     _draftDebounce?.cancel();
     _branchSearch.clear();
@@ -528,14 +598,26 @@ class _MerchantHomeState extends State<_MerchantHome> {
         Row(
           children: [
             Expanded(
-              child: Text(
-                'مسوداتي',
-                style: Theme.of(context).textTheme.headlineSmall,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'مسوداتي',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  Text(
+                    c.selectedBranch!.label,
+                    style: const TextStyle(color: Colors.black54),
+                  ),
+                ],
               ),
             ),
-            Text(
-              c.selectedBranch!.label,
-              style: const TextStyle(color: Colors.black54),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              key: const Key('newDraft'),
+              onPressed: () => _startEditor(),
+              icon: const Icon(Icons.add),
+              label: const Text('مسودة جديدة'),
             ),
           ],
         ),
@@ -666,6 +748,32 @@ class _MerchantHomeState extends State<_MerchantHome> {
             ),
           ],
         ),
+        if (draft != null &&
+            const [
+              'draft',
+              'changes_requested',
+              'withdrawn',
+              'pending_review',
+            ].contains(draft.state))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: OutlinedButton.icon(
+              key: Key(
+                draft.state == 'pending_review' ? 'reviewDraft' : 'editDraft',
+              ),
+              onPressed: c.detailBusy ? null : () => _startEditor(draft),
+              icon: Icon(
+                draft.state == 'pending_review'
+                    ? Icons.rate_review
+                    : Icons.edit,
+              ),
+              label: Text(
+                draft.state == 'pending_review'
+                    ? 'متابعة المراجعة الداخلية'
+                    : 'تعديل المسودة',
+              ),
+            ),
+          ),
         Expanded(
           child: c.detailBusy
               ? const Center(child: CircularProgressIndicator())
@@ -802,7 +910,7 @@ class _MerchantHomeState extends State<_MerchantHome> {
         IconButton(
           key: const Key('refresh'),
           tooltip: 'تحديث والتحقق من الصلاحيات',
-          onPressed: _refresh,
+          onPressed: _editor?.busy == true ? null : _refresh,
           icon: const Icon(Icons.refresh),
         ),
         IconButton(
@@ -818,7 +926,7 @@ class _MerchantHomeState extends State<_MerchantHome> {
       children: [
         const Padding(
           padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: _Notice('النشر والبيع متوقفان — عرض المسودات فقط.'),
+          child: _Notice('النشر والبيع متوقفان — مسودات ومراجعة داخلية فقط.'),
         ),
         if (c.error case final String error)
           Padding(
@@ -839,6 +947,13 @@ class _MerchantHomeState extends State<_MerchantHome> {
                       ),
                     ],
                   ),
+                )
+              : _editor != null
+              ? DraftEditorPanel(
+                  key: ValueKey(_editor),
+                  editor: _editor!,
+                  onClose: _closeEditor,
+                  pickImage: widget.imagePicker,
                 )
               : LayoutBuilder(
                   builder: (context, size) {
