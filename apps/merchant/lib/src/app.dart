@@ -475,7 +475,6 @@ class _MerchantHomeState extends State<_MerchantHome> {
       initial: initial,
     )..addListener(_editorChanged);
     setState(() => _detailRequested = false);
-    unawaited(_editor!.loadImages());
   }
 
   void _closeEditor() {

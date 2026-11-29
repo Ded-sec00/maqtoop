@@ -59,10 +59,7 @@ class DraftEditorController extends ChangeNotifier {
   String? _error;
   _Intent? _pending;
   Map<String, dynamic> get content => Map.unmodifiable(_copy(_content));
-  Map<String, Uint8List> get images => Map.unmodifiable({
-    for (final entry in _images.entries)
-      entry.key: Uint8List.fromList(entry.value),
-  });
+  Map<String, Uint8List> get images => Map.unmodifiable(_images);
   DraftItem? get saved => _saved;
   bool get active =>
       !_disposed &&
@@ -268,7 +265,7 @@ class DraftEditorController extends ChangeNotifier {
         );
         if (!current()) return;
         _content['mediaAssetIds'] = [..._ids, id];
-        _images[id] = Uint8List.fromList(intent.bytes!);
+        _images[id] = Uint8List.fromList(intent.bytes!).asUnmodifiableView();
       } else {
         final token = _session!.token;
         final DraftItem result;
@@ -389,7 +386,7 @@ class DraftEditorController extends ChangeNotifier {
       try {
         final bytes = await owner.api.image(_session!.token, id);
         if (!active || generation != _generation || !_ids.contains(id)) return;
-        _images[id] = bytes;
+        _images[id] = Uint8List.fromList(bytes).asUnmodifiableView();
         _notify();
       } catch (e) {
         if (!active || generation != _generation) return;

@@ -126,6 +126,10 @@ void main() {
     wait.completeError(const ApiException(code:'CONNECTION_FAILED',message:'connection'));await uploading;
     expect(e.hasPending,true);await e.save();expect(api.calls,isEmpty);
     api.uploadResult=null;await e.retry();expect(api.uploaded.map((x)=>x.toList()),[[1,2,3],[1,2,3]]);expect(api.uploadKeys[0],api.uploadKeys[1]);expect(e.content['mediaAssetIds'],['image-new']);
+    final image = e.images['image-new']!;
+    expect(identical(image, e.images['image-new']), isTrue,
+        reason: 'Image.memory must reuse bytes across rebuilds');
+    expect(() => image[0] = 9, throwsUnsupportedError);
   });
   test('current write denial clears owner and private editor',() async {
     api.write=(_) => Future.error(const ApiException(status:403,code:'ACCESS_DENIED',message:'denied'));await e.save();
