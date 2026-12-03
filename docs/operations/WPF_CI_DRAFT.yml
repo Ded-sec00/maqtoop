@@ -1,0 +1,70 @@
+# DRAFT, intentionally outside .github/workflows pending hosted acceptance.
+# SDK10.0.404 and 55/55 .NET10 Release cases accepted locally on 2026-12-01.
+# Existing CI.md records PostgreSQL refusing the elevated Windows hosted runner.
+# Resolve a standard-user Windows fixture host and verify a real hosted run
+# before moving this draft into workflows; no hosted success is claimed.
+name: WPF desktop
+
+on:
+  push:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: WPF Windows + PostgreSQL acceptance
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0 official immutable release
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - run: npm ci --prefix backend
+      - run: npm ci --prefix db/first_purchase
+      - run: node --test scripts/ci/desktop-report.test.mjs
+      - name: Build both WPF applications and acceptance runner
+        run: |
+          dotnet build apps/desktop/Maqtoop.Desktop.Tests/Maqtoop.Desktop.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Run native controls and real isolated HTTP PostgreSQL acceptance
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:MAQTOOP_ADMIN_RUNTIME = Join-Path $env:RUNNER_TEMP 'wpf-admin-runtime.json'
+          $env:MAQTOOP_MERCHANT_RUNTIME = Join-Path $env:RUNNER_TEMP 'wpf-merchant-runtime.json'
+          $fixtures = @()
+          try {
+            foreach ($role in @('admin', 'merchant')) {
+              $runtime = [Environment]::GetEnvironmentVariable("MAQTOOP_$($role.ToUpper())_RUNTIME")
+              $script = Join-Path $env:GITHUB_WORKSPACE "scripts/dev/$role-sandbox.mjs"
+              $fixtures += Start-Process node -WindowStyle Hidden -ArgumentList @(('"' + $script + '"'), '--runtime-file', ('"' + $runtime + '"')) -PassThru -RedirectStandardOutput (Join-Path $env:RUNNER_TEMP "$role-sandbox.log") -RedirectStandardError (Join-Path $env:RUNNER_TEMP "$role-sandbox.err")
+            }
+            foreach ($runtime in @($env:MAQTOOP_ADMIN_RUNTIME, $env:MAQTOOP_MERCHANT_RUNTIME)) {
+              for ($attempt = 0; $attempt -lt 120 -and !(Test-Path -LiteralPath $runtime); $attempt++) {
+                if ($fixtures.Where({ $_.HasExited }).Count) { throw 'Synthetic fixture exited before readiness' }
+                Start-Sleep -Seconds 1
+              }
+              if (!(Test-Path -LiteralPath $runtime)) { throw 'Synthetic fixture readiness timed out' }
+            }
+            $report = Join-Path $env:RUNNER_TEMP 'wpf-desktop-report.json'
+            & apps/desktop/Maqtoop.Desktop.Tests/bin/Release/net10.0-windows/Maqtoop.Desktop.Tests.exe | Set-Content -LiteralPath $report -Encoding utf8
+            if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $report; throw 'WPF acceptance runner failed' }
+            node scripts/ci/desktop-report.mjs $report
+            if ($LASTEXITCODE -ne 0) { throw 'WPF acceptance evidence rejected' }
+          } finally {
+            foreach ($fixture in $fixtures) {
+              if (!$fixture.HasExited) { Stop-Process -Id $fixture.Id -Force -ErrorAction SilentlyContinue }
+            }
+          }
+          # Runtime credentials, fixture logs and diagnostics stay private; no upload.

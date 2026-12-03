@@ -1,0 +1,111 @@
+<Window x:Class="Maqtoop.Merchant.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Maqtoop.Merchant" Title="مقطوب | مساحة التاجر" Width="1280" Height="850" MinWidth="1000" MinHeight="700" FlowDirection="RightToLeft" Background="#F4F5F7">
+ <Window.Resources><BooleanToVisibilityConverter x:Key="BoolVisibility"/><local:StateLabelConverter x:Key="StateLabel"/></Window.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="100"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+  <Border Background="White" Padding="24,10"><DockPanel LastChildFill="False"><Image FlowDirection="LeftToRight" Source="/Maqtoop.Desktop.UI;component/Assets/Logo.png" Width="145" Stretch="Uniform" DockPanel.Dock="Right"/><StackPanel Margin="26,10"><TextBlock Text="مساحة التاجر" FontSize="25" FontWeight="Bold" Foreground="#9D202A"/><TextBlock Text="إعداد مسودات الجوالات ومتابعة المراجعة الداخلية" Foreground="#666"/></StackPanel><Button Content="تسجيل الخروج" AutomationProperties.AutomationId="merchant-logout" Click="LogoutClick" DockPanel.Dock="Left" Width="130" Height="38"/></DockPanel></Border>
+  <Border Grid.Row="1" Background="#FFF4D8" Padding="18,10"><StackPanel><TextBlock Text="جوال جديد • ريال يمني YER • مسودات ومراجعة داخلية فقط. النشر والبيع متوقفان."/><TextBlock Text="{Binding Error}" Foreground="#9D202A" TextWrapping="Wrap" Margin="0,5,0,0" AutomationProperties.AutomationId="merchant-error"/></StackPanel></Border>
+  <Grid Grid.Row="2">
+   <Grid x:Name="ProtectedPanel" Visibility="{Binding ProtectedVisible, Converter={StaticResource BoolVisibility}}" Margin="20">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="260"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Background="White" CornerRadius="10" Padding="16"><DockPanel><StackPanel DockPanel.Dock="Top"><TextBlock Text="الفروع المخولة" FontSize="20" FontWeight="Bold"/><TextBox x:Name="BranchSearch" AutomationProperties.AutomationId="merchant-branch-search" Margin="0,12,0,6" ToolTip="البحث عن فرع"/><Button Content="بحث الفروع" AutomationProperties.AutomationId="merchant-branches" Click="BranchesClick"/><Button Content="المزيد من الفروع" AutomationProperties.AutomationId="merchant-branch-more" Click="BranchMoreClick" IsEnabled="{Binding HasMoreBranches}" Margin="0,6"/></StackPanel><ListBox x:Name="BranchList" ItemsSource="{Binding Branches}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedBranch, Mode=OneWay}" SelectionChanged="BranchSelected" AutomationProperties.AutomationId="merchant-branch-list" IsEnabled="{Binding CanNavigate}"/></DockPanel></Border>
+    <Grid Grid.Column="2">
+     <Grid x:Name="ListPanel"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Border Background="White" CornerRadius="10" Padding="16"><StackPanel><DockPanel><TextBlock Text="مسودات الفرع" FontSize="24" FontWeight="Bold"/><Button Content="مسودة جوال جديدة" Command="{Binding NewDraftCommand}" AutomationProperties.AutomationId="merchant-new" DockPanel.Dock="Left" IsEnabled="{Binding CanNavigate}"/></DockPanel><WrapPanel Margin="0,16,0,0"><TextBox x:Name="QueryBox" Width="260" Margin="0,0,8,0" ToolTip="البحث بالماركة أو الموديل" AutomationProperties.AutomationId="merchant-query"/><ComboBox x:Name="StateBox" Width="175" SelectedIndex="0" AutomationProperties.AutomationId="merchant-state"><ComboBoxItem Content="كل الحالات" Tag=""/><ComboBoxItem Content="مسودة" Tag="draft"/><ComboBoxItem Content="قيد المراجعة" Tag="pending_review"/><ComboBoxItem Content="طلب تعديل" Tag="changes_requested"/><ComboBoxItem Content="مسحوبة" Tag="withdrawn"/><ComboBoxItem Content="مرفوضة" Tag="rejected"/></ComboBox><Button Content="بحث وتحديث" Click="SearchClick" AutomationProperties.AutomationId="merchant-search" Margin="8,0" IsEnabled="{Binding CanNavigate}"/></WrapPanel></StackPanel></Border>
+      <ListBox Grid.Row="1" x:Name="DraftList" ItemsSource="{Binding Drafts}" Margin="0,14" AutomationProperties.AutomationId="merchant-draft-list" MouseDoubleClick="DraftDoubleClick"><ListBox.ItemTemplate><DataTemplate><Border Padding="12" BorderBrush="#EEE" BorderThickness="0,0,0,1"><StackPanel><TextBlock Text="{Binding Title}" FontSize="19" FontWeight="SemiBold"/><TextBlock Text="{Binding State, Converter={StaticResource StateLabel}}" Foreground="#777"/><TextBlock Text="{Binding Id}" FontSize="11" Foreground="#777"/></StackPanel></Border></DataTemplate></ListBox.ItemTemplate></ListBox><WrapPanel Grid.Row="2"><Button Content="فتح المسودة المحددة" Click="OpenClick" AutomationProperties.AutomationId="merchant-open" IsEnabled="{Binding CanNavigate}"/><Button Content="المزيد" Click="DraftMoreClick" AutomationProperties.AutomationId="merchant-draft-more" IsEnabled="{Binding HasMoreDrafts}" Margin="12,0"/></WrapPanel>
+     </Grid>
+     <Border x:Name="EditorPanel" Background="White" CornerRadius="10" Visibility="Collapsed" Padding="20"><DockPanel><StackPanel DockPanel.Dock="Top"><DockPanel><Button Content="العودة للمسودات" DockPanel.Dock="Left" Click="CloseClick" AutomationProperties.AutomationId="merchant-close" IsEnabled="{Binding CanNavigate}"/><TextBlock Text="تحرير مسودة الجوال" FontSize="23" FontWeight="Bold" Foreground="#9D202A"/></DockPanel><TextBlock Text="{Binding StatusText}" Margin="0,10"/><TextBlock x:Name="PendingNotice" Foreground="#9D202A" TextWrapping="Wrap"/></StackPanel><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+      <UniformGrid x:Name="FieldsPanel" Columns="2" IsEnabled="{Binding CanEdit}"/>
+      <StackPanel x:Name="LongFieldsPanel" IsEnabled="{Binding CanEdit}"/>
+      <Border BorderBrush="{StaticResource Muted}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,14,0,0">
+       <StackPanel>
+        <StackPanel.Resources>
+         <Style x:Key="WarrantyText" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+          <Setter Property="IsUndoEnabled" Value="False"/>
+          <Setter Property="TextWrapping" Value="Wrap"/>
+         </Style>
+         <Style x:Key="WarrantyTerms" TargetType="TextBox" BasedOn="{StaticResource WarrantyText}">
+          <Setter Property="AcceptsReturn" Value="True"/>
+          <Setter Property="MinLines" Value="2"/>
+          <Setter Property="MaxLines" Value="5"/>
+          <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+          <Setter Property="VerticalContentAlignment" Value="Top"/>
+         </Style>
+        </StackPanel.Resources>
+        <TextBlock Text="خيارات الضمان" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
+        <TextBlock Text="أدخل شروط كل خيار بحسب الاتفاق. يمكنك حفظ الخيار وإرساله للمراجعة قبل اكتمال شروطه." Foreground="{StaticResource Muted}" Margin="0,4,0,8"/>
+        <WrapPanel>
+         <ComboBox x:Name="WarrantyPicker" MinWidth="150" SelectionChanged="WarrantySelected" IsEnabled="{Binding CanNavigate}"
+                   Visibility="{Binding HasSelectedWarrantyOption, Converter={StaticResource BoolVisibility}}"
+                   AutomationProperties.Name="خيار الضمان المعروض" AutomationProperties.AutomationId="merchant-warranty-options"/>
+         <Button x:Name="WarrantyAddButton" Content="إضافة خيار ضمان" Click="AddWarrantyClick" IsEnabled="{Binding CanAddWarrantyOption}"
+                 ToolTip="حتى 12 خيارًا لكل مسودة" AutomationProperties.AutomationId="merchant-warranty-add"/>
+         <Button x:Name="WarrantyRemoveButton" Content="حذف الخيار المحدد" Click="RemoveWarrantyClick" IsEnabled="{Binding CanEdit}"
+                 Visibility="{Binding HasSelectedWarrantyOption, Converter={StaticResource BoolVisibility}}" AutomationProperties.AutomationId="merchant-warranty-remove"/>
+        </WrapPanel>
+        <StackPanel IsEnabled="{Binding CanEdit}" Visibility="{Binding HasSelectedWarrantyOption, Converter={StaticResource BoolVisibility}}" Margin="0,10,0,4">
+         <UniformGrid Columns="2">
+          <StackPanel>
+           <TextBlock x:Name="DurationLabel" Text="مدة الضمان"/>
+           <TextBox Text="{Binding [duration], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyText}"
+                    AutomationProperties.LabeledBy="{Binding ElementName=DurationLabel}" AutomationProperties.AutomationId="merchant-warranty-duration"/>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock x:Name="UnitLabel" Text="وحدة المدة"/>
+           <ComboBox x:Name="WarrantyUnit" SelectedValuePath="Tag" SelectedValue="{Binding [unit], Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.LabeledBy="{Binding ElementName=UnitLabel}" AutomationProperties.AutomationId="merchant-warranty-unit">
+            <ComboBoxItem Tag="" Content="غير محددة"/><ComboBoxItem Tag="day" Content="يوم"/>
+            <ComboBoxItem Tag="month" Content="شهر"/><ComboBoxItem Tag="year" Content="سنة"/>
+           </ComboBox>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock x:Name="CoverageLabel" Text="ما يشمله الضمان"/>
+           <TextBox Text="{Binding [coverage], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyTerms}"
+                    AutomationProperties.LabeledBy="{Binding ElementName=CoverageLabel}" AutomationProperties.AutomationId="merchant-warranty-coverage"/>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock x:Name="ExclusionsLabel" Text="الاستثناءات"/>
+           <TextBox Text="{Binding [exclusions], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyTerms}"
+                    AutomationProperties.LabeledBy="{Binding ElementName=ExclusionsLabel}" AutomationProperties.AutomationId="merchant-warranty-exclusions"/>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock x:Name="KindLabel" Text="صفة الجهة الضامنة"/>
+           <ComboBox SelectedValuePath="Tag" SelectedValue="{Binding [guarantorKind], Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                     AutomationProperties.LabeledBy="{Binding ElementName=KindLabel}" AutomationProperties.AutomationId="merchant-warranty-guarantor-kind">
+            <ComboBoxItem Tag="" Content="غير محددة"/><ComboBoxItem Tag="manufacturer" Content="الشركة المصنّعة"/>
+            <ComboBoxItem Tag="agent" Content="وكيل"/><ComboBoxItem Tag="supplier" Content="مورّد"/><ComboBoxItem Tag="other" Content="جهة أخرى"/>
+           </ComboBox>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock x:Name="GuarantorLabel" Text="اسم الجهة الضامنة الفعلي (خاص للمراجعة)"/>
+           <TextBox x:Name="WarrantyGuarantorName" Text="{Binding [guarantorName], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyText}"
+                    AutomationProperties.LabeledBy="{Binding ElementName=GuarantorLabel}" AutomationProperties.AutomationId="merchant-warranty-guarantor-name"/>
+          </StackPanel>
+         </UniformGrid>
+         <TextBlock x:Name="ClaimLabel" Text="إجراءات المطالبة عبر مقطوب والأدلة المطلوبة"/>
+         <TextBox Text="{Binding [claimProcedure], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyTerms}"
+                  AutomationProperties.LabeledBy="{Binding ElementName=ClaimLabel}" AutomationProperties.AutomationId="merchant-warranty-claim-procedure"/>
+         <UniformGrid Columns="2">
+          <StackPanel>
+           <TextBlock x:Name="StartTermsLabel" Text="متى تبدأ مدة الضمان بحسب الاتفاق؟"/>
+           <TextBox Text="{Binding [startTerms], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyTerms}"
+                    AutomationProperties.LabeledBy="{Binding ElementName=StartTermsLabel}" AutomationProperties.AutomationId="merchant-warranty-start-terms"/>
+          </StackPanel>
+          <StackPanel>
+           <TextBlock x:Name="ReplacementLabel" Text="شروط ضمان الجهاز البديل"/>
+           <TextBox Text="{Binding [replacementTerms], UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource WarrantyTerms}"
+                    AutomationProperties.LabeledBy="{Binding ElementName=ReplacementLabel}" AutomationProperties.AutomationId="merchant-warranty-replacement-terms"/>
+          </StackPanel>
+         </UniformGrid>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+      <TextBlock Text="صور خاصة للمراجعة — PNG / JPEG حتى 5 MiB للصورة، 10 صور كحد أقصى" FontWeight="SemiBold" Margin="0,14"/>
+      <ItemsControl ItemsSource="{Binding Images}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate><StackPanel Width="150" Margin="6"><Image Source="{Binding Source}" Width="145" Height="110"/><Button Content="إزالة من المسودة" Tag="{Binding Id}" Click="RemoveImageClick" IsEnabled="{Binding DataContext.CanEdit, RelativeSource={RelativeSource AncestorType=Window}}"/></StackPanel></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      <WrapPanel Margin="0,12"><Button Content="إضافة صورة خاصة" Click="UploadClick" AutomationProperties.AutomationId="merchant-upload" IsEnabled="{Binding CanEdit}"/><Button Content="حفظ المسودة" Command="{Binding SaveCommand}" AutomationProperties.AutomationId="merchant-save" IsEnabled="{Binding CanEdit}" Margin="10,0"/><Button Content="إرسال للمراجعة الداخلية" Command="{Binding SubmitCommand}" AutomationProperties.AutomationId="merchant-submit" IsEnabled="{Binding CanSubmit}"/><Button Content="سحب من المراجعة" Command="{Binding WithdrawCommand}" AutomationProperties.AutomationId="merchant-withdraw" IsEnabled="{Binding CanWithdraw}" Margin="10,0"/></WrapPanel>
+      <WrapPanel><Button Content="إعادة محاولة العملية نفسها" Command="{Binding RetryCommand}" AutomationProperties.AutomationId="merchant-retry" IsEnabled="{Binding HasPending}"/><Button Content="تجاهل التعديلات وإعادة التحميل" Click="ReloadClick" AutomationProperties.AutomationId="merchant-reload" IsEnabled="{Binding CanNavigate}" Margin="10,0"/></WrapPanel><TextBlock Text="سجل المراجعة الداخلية" FontWeight="Bold" Margin="0,18,0,5"/><TextBlock Text="{Binding ReviewText}" TextWrapping="Wrap"/>
+     </StackPanel></ScrollViewer></DockPanel></Border>
+    </Grid>
+   </Grid>
+   <Border x:Name="CoverPanel" Background="#F4F5F7"><StackPanel Width="450" VerticalAlignment="Center"><TextBlock x:Name="CoverText" Text="سجل الدخول بحساب التاجر" FontSize="25" FontWeight="Bold" HorizontalAlignment="Center" Margin="0,0,0,20"/><StackPanel x:Name="LoginPanel"><TextBlock Text="عنوان الخادم"/><TextBox x:Name="ApiUrlBox" FlowDirection="LeftToRight" AutomationProperties.AutomationId="merchant-api-url" Margin="0,6"/><Button Content="تطبيق عنوان الاتصال" Click="ConnectClick" AutomationProperties.AutomationId="merchant-connect" Margin="0,0,0,16"/><TextBlock Text="اسم الدخول"/><TextBox x:Name="NameBox" FlowDirection="LeftToRight" AutomationProperties.AutomationId="merchant-name" Margin="0,6,0,15"/><TextBlock Text="كلمة المرور"/><PasswordBox x:Name="PasswordBox" FlowDirection="LeftToRight" AutomationProperties.AutomationId="merchant-password" Margin="0,6,0,18"/><Button Content="دخول مساحة التاجر" AutomationProperties.AutomationId="merchant-login" Click="LoginClick"/></StackPanel><Button x:Name="ResumeButton" Content="التحقق من الجلسة واستئناف العمل" Click="ResumeClick" Visibility="Collapsed" Margin="0,12"/></StackPanel></Border>
+  </Grid>
+ </Grid>
+</Window>

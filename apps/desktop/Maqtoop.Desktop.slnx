@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="Maqtoop.Desktop.Core/Maqtoop.Desktop.Core.csproj" />
+  <Project Path="Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj" />
+  <Project Path="Maqtoop.Admin/Maqtoop.Admin.csproj" />
+  <Project Path="Maqtoop.Merchant/Maqtoop.Merchant.csproj" />
+  <Project Path="Maqtoop.Desktop.Tests/Maqtoop.Desktop.Tests.csproj" />
+</Solution>

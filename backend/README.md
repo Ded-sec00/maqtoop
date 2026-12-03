@@ -1,5 +1,8 @@
 # أول مسار شراء عبر HTTP
 
+**خيار الضمان الداخلي.** ثبت catalog_warranty.sql بعد catalog_options.sql ثم امنح دور الإدارة EXECUTE على purchase_api.approve_catalog_warranty(jsonb,text,text,text). صلاحيات التاجر الحالية تكفي لتعديل المسودة. [العقد والأمثلة](../docs/design/WARRANTY_INTERNAL_API.md).
+
+
 يشغل هذا المجلد عقد أول شراء باستخدام Node.js وPostgreSQL. يعتمد التشغيل على مخطط التجربة ودوال الصلاحيات وامتداد HTTP في db/first_purchase. يحتوي المخطط على جلسات مصطنعة وهويات اتصال محدودة، وتُنفذ الاختبارات عبر PostgreSQL فعلي وخادم دفع تجريبي.
 
 ## التشغيل المحلي

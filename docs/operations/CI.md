@@ -1,5 +1,10 @@
 # CI لاختبارات PostgreSQL وHTTP
 
+**فحوص نسخة التسليم.** يُشغّل التحقق الكامل لنافذتي WPF وHTTP وPostgreSQL محليًا على Windows بحساب عادي. [أوامر التشغيل](../HANDOFF.md). فحوص Flutter تخص التطبيقات السابقة على Windows وتستمر كفحوص توافق.
+
+يبني [فحص WPF على GitHub](../../.github/workflows/wpf.yml) الحل بإعداد Release ويشغّل اختبارات حالة Windows الأربعين. يعمل فحص HTTP وPostgreSQL المستضاف في مهمة Ubuntu. التشغيل المتكامل لواجهتي Windows مع قاعدة محلية موثق في دليل الاستلام.
+
+
 ## فحوص تطبيق التاجر
 
 أضيف `.github/workflows/merchant.yml` بمهمتين: `Merchant Flutter + HTTP` علىUbuntu24.04 مع البيئة المصطنعة الحقيقية، و`Merchant Windows build` لبناءRelease علىWindows2025. نسخةFlutter3.50.1 مثبتة بمعرفcommit رسمي، وتثبت الاعتماديات بملف القفل. لا نشر أو رفع حزم، ولا رفع بيانات الدخول أو سجلات البيئة الخاصة. تكامل واجهةWindows الأصلي يختبر محليًا؛ لا تدعي مهمة البناء أنها تشغله.

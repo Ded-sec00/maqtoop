@@ -17,3 +17,9 @@ coverage/
 Thumbs.db
 .idea/
 .vscode/
+.tools/
+**/bin/
+**/obj/
+**/TestResults/
+.vs/
+work/review/

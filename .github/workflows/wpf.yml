@@ -1,0 +1,29 @@
+name: WPF Windows
+on: [push, pull_request, merge_group]
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: WPF Release and state tests
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - run: dotnet build apps/desktop/Maqtoop.Desktop.slnx --configuration Release
+      - name: Verify Windows state cases
+        shell: pwsh
+        run: |
+          $output = & dotnet apps/desktop/Maqtoop.Desktop.Tests/bin/Release/net10.0-windows/Maqtoop.Desktop.Tests.dll --state-only
+          if ($LASTEXITCODE -ne 0) { throw "Windows state tests failed: $output" }
+          $report = $output | ConvertFrom-Json
+          if (!$report.completed -or $report.failed -ne 0 -or $report.skipped -ne 0 -or $report.configuration -ne 'Release' -or $report.count -lt 40 -or $report.tests.Count -ne $report.count) {
+            throw 'Incomplete Windows state report'
+          }
+          $report.tests | ForEach-Object { if ($_.passed -ne $true -or $_.category -ne 'state') { throw "Invalid result for $($_.id)" } }
+          Write-Output "$($report.count) Windows state cases passed."

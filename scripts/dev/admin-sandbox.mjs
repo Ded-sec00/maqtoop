@@ -8,6 +8,7 @@ import net from 'node:net';
 import http from 'node:http';
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const requireFixture = createRequire(path.join(root, 'db/first_purchase/package.json'));
@@ -37,7 +38,7 @@ const postgres = new EmbeddedPostgres({ databaseDir: path.join(privateDir, 'data
   user: 'maq_fixture_owner', password: ownerPassword,
   initdbFlags: ['--encoding=UTF8', '--locale=C'], postgresFlags: ['-c', 'listen_addresses=127.0.0.1'],
   autoRehydrateSymlinks: true, onLog: message => logs.push(String(message)), onError: message => logs.push(String(message)) });
-let db, locker, api, controller, closing = false;
+let db, locker, api, controller, closing = false, databaseStarted = false;
 const credentials = {}, accounts = {}, tokens = {};
 async function close() {
   if (closing) return; closing = true;
@@ -45,20 +46,28 @@ async function close() {
   await locker?.end().catch(() => {});
   await api?.close().catch(() => {});
   await db?.end().catch(() => {});
-  await postgres.stop().catch(() => {});
+  if (process.platform==='win32' && databaseStarted) {
+    // embedded-postgres.stop() uses taskkill /f on Windows. pg_ctl instead
+    // waits for PostgreSQL to flush and remove postmaster.pid normally.
+    const {pg_ctl}=await import(pathToFileURL(requireFixture.resolve('@embedded-postgres/windows-x64')));
+    const stopped=spawnSync(pg_ctl,['stop','-D',path.join(privateDir,'data'),'-m','fast','-w','-t','15'],{windowsHide:true,encoding:'utf8',timeout:20000});
+    if(stopped.status!==0){await writeFile(path.join(privateDir,'shutdown-failure.txt'),stopped.stderr||stopped.error?.message||'pg_ctl failed').catch(()=>{});throw new Error('Synthetic PostgreSQL shutdown failed');}
+  } else await postgres.stop().catch(() => {});
 }
 process.once('SIGINT', () => { close().then(() => process.exit()); });
 process.once('SIGTERM', () => { close().then(() => process.exit()); });
 try {
   await postgres.initialise();
   await postgres.start();
+  databaseStarted = true;
   await postgres.createDatabase(database);
   db = new Client({ host: '127.0.0.1', port, database, user: 'maq_fixture_owner', password: ownerPassword });
   await db.connect();
   locker = new Client({ host: '127.0.0.1', port, database, user: 'maq_fixture_owner', password: ownerPassword });
   await locker.connect();
   for (const file of ['schema.sql', 'security.sql', 'http.sql', 'accounts.sql', 'catalog_drafts.sql',
-    'branch_permissions.sql', 'merchant_draft_list.sql', 'catalog_history.sql', 'admin_review_list.sql', 'catalog_options.sql']) {
+    'branch_permissions.sql', 'merchant_draft_list.sql', 'catalog_history.sql', 'admin_review_list.sql', 'catalog_options.sql',
+    'catalog_warranty.sql', 'catalog_warranty_matching.sql']) {
     await db.query(await readFile(path.join(root, 'db/first_purchase', file), 'utf8'));
   }
   // Direct SQL is solely synthetic setup, matching the existing PostgreSQL/HTTP fixture baseline.
@@ -99,6 +108,7 @@ try {
       await db.query(`grant execute on function purchase_api.${fn} to "${login}"`);
     }
     if (actor !== 'service') {
+      if (actor === 'admin') await db.query(`grant execute on function purchase_api.approve_catalog_warranty(jsonb,text,text,text) to "${login}"`);
       accounts[label] = { loginName: label + '.sandbox', password: secret() };
       await db.query('insert into purchase_api.account(login_name,principal_login,password_hash) values($1,$2,$3)',
         [accounts[label].loginName,login,await hashPassword(accounts[label].password)]);
@@ -186,7 +196,12 @@ try {
       if (req.headers.authorization !== 'Bearer '+controlToken) { res.writeHead(401); res.end(); return; }
       let output;
       const url = new URL(req.url, 'http://127.0.0.1');
-      if (req.method==='GET' && req.url==='/invariants') output=await invariants();
+      if (req.method==='POST' && req.url==='/shutdown') {
+        output={stopping:true};
+        // Close API pools before PostgreSQL, avoiding unhandled pool errors
+        // and a forced Windows job termination halfway through DB shutdown.
+        res.once('finish',()=>{close().then(()=>process.exit(0),()=>process.exit(1));});
+      } else if (req.method==='GET' && req.url==='/invariants') output=await invariants();
       else if (req.method==='GET' && url.pathname==='/counts') {
         output={};const id=url.searchParams.get('id');assert(!id||/^[a-f0-9-]{36}$/.test(id));
         for(const table of ['review_decision','audit_event','request_result']) {

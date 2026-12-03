@@ -9,6 +9,8 @@ import { spawn } from 'node:child_process';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const cases = [
+  {name:'warranty-offer-eligibility',script:'warranty_eligibility_test.cjs'},
+  {name:'catalog-warranty-http',script:'catalog_drafts.cjs',env:{MQ_CATALOG_WARRANTY:'1'}},
   {name:'catalog-options-http',script:'catalog_drafts.cjs',env:{MQ_CATALOG_OPTIONS:'1'}},
   {name:'admin-review-list-http',script:'catalog_drafts.cjs',env:{MQ_ADMIN_REVIEW_LIST:'1'}},
   {name:'catalog-history-http',script:'catalog_drafts.cjs',env:{MQ_CATALOG_HISTORY:'1'}},
@@ -103,7 +105,7 @@ const postgres = new EmbeddedPostgres({
   onLog:recordLog,
   onError:recordLog,
 });
-const report = { startedAt:new Date().toISOString(), clusterDirectory, expectedCount:cases.length, results:[] };
+const report = { startedAt:new Date().toISOString(), expectedCount:cases.length, results:[] };
 try {
   console.log('Initializing isolated PostgreSQL on '+process.platform+' with '+process.version);
   await postgres.initialise();
