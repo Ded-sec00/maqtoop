@@ -70,6 +70,63 @@ node scripts/ci/run-tests.mjs
 
 بعد ذلك يأتي حفظ الشروط لكل قطعة في تفاصيل مشتريات العميل على Android وiOS، ثم فتح المطالبة ومتابعتها. معالجة 7291 مسار مالي مستقل، يبقى فيه الفرق على حساب العميل إلى الإقفال المعتمد ضمن السقف. تستمر بوابة منع نشر المسودات والبيع منها حتى اختبار المسار وقبول تفعيله. تستخدم بيانات الضمان والسعر من الاتفاق الخاص بالعرض الفعلي عند تجهيزه.
 
+## أوامر بدء مهمة التزام المورد
+
+الفريق يراجع [طلب #14](https://github.com/Ded-sec00/maqtoop/pull/14) على `codex/wpf-desktop`. ينفّذ المطوّر مهمة ربط التزام المورد بخيار الضمان المعتمد على فرع مستقل. يحتاج حسابه صلاحية الكتابة في المستودع حتى يرفع فرع المهمة إليه.
+
+### افتح فرع المهمة
+
+إذا هذه أول نسخة على جهازك، شغّل من المجلد الذي تريد حفظ المشروع فيه:
+
+```powershell
+git clone https://github.com/Ded-sec00/maqtoop.git
+cd maqtoop
+```
+
+من مجلد المشروع في PowerShell، افحص `git status --short --branch`. إذا عندك تعديلات محلية، احفظ شغلك قبل تبديل الفرع. طالما #14 مفتوح، نفّذ:
+
+```powershell
+git fetch origin
+git switch --no-track -c codex/supplier-warranty-commitment origin/codex/wpf-desktop
+code .
+```
+
+إذا كان #14 مدموجًا عند **إنشاء** فرع المهمة، استخدم `origin/main` بدل `origin/codex/wpf-desktop`. إذا سبق أن أنشأت فرع المهمة محليًا، افتحه بـ `git switch codex/supplier-warranty-commitment`. يمكن فتح المجلد من داخل VS Code إذا كان أمر `code` غير متاح.
+
+### جهّز بيئة Windows وابدأ التطوير
+
+شغّل من جذر المشروع بحساب Windows عادي:
+
+```powershell
+npm ci --prefix backend
+npm ci --prefix db/first_purchase
+./scripts/dev/install-desktop-sdk.ps1
+./scripts/dev/verify-desktop.ps1
+```
+
+للتجربة التفاعلية، اتبع [تشغيل أول تجربة على Windows](#تشغيل-أول-تجربة-على-windows) لبدء PostgreSQL والخادم وفتح تطبيق الإدارة بالحساب التجريبي. ابدأ التنفيذ من [المهمة التالية](#المهمة-التالية) وملفاتها. استخدم مرجع اتفاق مصطنعًا واترك النشر والبيع مقفلين أثناء التطوير.
+
+### اختبر وارفع فرعك
+
+```powershell
+node --test scripts/ci/run-tests.test.mjs
+node scripts/ci/run-tests.mjs
+./scripts/dev/verify-desktop.ps1
+git diff --check
+git status --short
+```
+
+أضف ملفات المهمة المقصودة بالاسم باستخدام `git add --` متبوعًا بمساراتها. راجع محتوى الـcommit قبل تثبيته. اترك ملفات التشغيل والحسابات التجريبية خارج Git.
+
+```powershell
+git diff --cached --check
+git diff --cached --stat
+git commit -m "Add admin supplier warranty commitment"
+git push -u origin codex/supplier-warranty-commitment
+```
+
+افتح طلب مراجعة من فرع المهمة. إذا #14 مفتوح، اختر `codex/wpf-desktop` فرعًا أساسيًا حتى يظهر فرق المهمة وحده. بعد دمج #14 حدّث فرع المهمة مع `main`، ثم غيّر وجهة طلب المراجعة إلى `main` وتحقق في **Files changed** من أن الفرق يحتوي تغييرات المهمة فقط.
+
 ## فهرس ملفات المشروع
 
 ترجع سجلات الاختبارات والخطط إلى تاريخ كل ملف. عند اختلاف وصف قديم مع قرار أحدث، يُرجع إلى سجل القرار.
