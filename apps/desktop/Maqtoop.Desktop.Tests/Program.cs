@@ -1,0 +1,54 @@
+using System.Text.Json;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Maqtoop.Desktop.Tests;
+
+internal static class Program
+{
+    static readonly List<object> results = [];
+    internal static readonly Dictionary<string, bool> Evidence = [];
+    static int failures;
+    internal static string? Step;
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if(args.Length>0 && (args.Length!=1 || args[0] is not ("--state-only" or "--native-only")))return 2;
+        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("/Maqtoop.Desktop.UI;component/Theme.xaml",UriKind.Relative) });
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        app.Dispatcher.InvokeAsync(async () => {
+            try {
+                if (args is ["--native-only"]) await LiveTests.RunNative();
+                else {
+                    await StateTests.Run();
+                    await MerchantWarrantyTests.Run();
+                    await AdminWarrantyTests.Run();
+                    if (args.Length == 0) await LiveTests.Run();
+                }
+            }
+            catch { await Test("runner-completed", "harness", () => Task.FromException(new InvalidOperationException())); }
+            const string configuration =
+#if DEBUG
+                "Debug";
+#else
+                "Release";
+#endif
+            Console.WriteLine(JsonSerializer.Serialize(new { schema = 1, completed = true,
+                runtime = RuntimeInformation.FrameworkDescription, targetFramework = AppContext.TargetFrameworkName, configuration, tests = results,
+                count = results.Count, failed = failures, skipped = 0, evidence = Evidence }));
+            app.Shutdown();
+        });
+        app.Run();
+        return failures == 0 && results.Count > 0 ? 0 : 1;
+    }
+    internal static async Task Test(string id, string category, Func<Task> run)
+    {
+        Step=null;
+        try { await run().WaitAsync(TimeSpan.FromMinutes(2)); results.Add(new { id, category, passed = true }); }
+        catch(Exception e) { failures++; results.Add(new { id, category, passed = false, errorType=e.GetType().Name, step=Step }); }
+    }
+    internal static Task Test(string id, string category, Action run) => Test(id, category, () => { run(); return Task.CompletedTask; });
+    internal static void Check(bool ok) { if (!ok) throw new InvalidOperationException("Acceptance assertion failed"); }
+}

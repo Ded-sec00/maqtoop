@@ -27,6 +27,8 @@ function routeFor(method,path){
   if(method==='GET'&&path===admin)return {op:'review/list'};
   if(method==='GET'&&path==='/v1/catalog/handsets')return {op:'public/list'};
   if(method==='POST'&&path==='/v1/merchant/catalog/media')return {op:'media/create'};
+  const warranty = path.match(/^\/v1\/admin\/catalog\/submissions\/([^/]+)\/warranty-approvals$/);
+  if (method === 'POST' && warranty) return {op:'review/warranty-approval', id:warranty[1]};
   let m=path.match(/^\/v1\/(merchant|admin)\/catalog\/media\/([^/]+)$/);
   if(m&&method==='GET')return {op:m[1]==='admin'?'review/media':'media/get',id:m[2]};
   m=path.match(/^\/v1\/(merchant|admin)\/catalog\/submissions\/([^/]+)(?:\/(submit|withdraw|decision))?$/);
@@ -84,7 +86,12 @@ export function createCatalog({gateway,actorPool,configuredLogins,testHooks}){
       await client.query('begin');transaction=true;let result;
       if(write){
         const fingerprint=hash(canonical(data)+(bytes?'|'+hash(bytes):''));
-        result=(await client.query(route.accountId?'select * from purchase_api.branch_access_write($1,$2::jsonb,$3,$4,$5)':'select * from purchase_api.catalog_write($1,$2::jsonb,$3,$4,$5,$6)',[route.op,JSON.stringify(data),token,key,fingerprint,...(route.accountId?[]:[bytes])])).rows[0];
+        if (route.op === 'review/warranty-approval') {
+          result = (await client.query('select * from purchase_api.approve_catalog_warranty($1::jsonb,$2,$3,$4)',
+            [JSON.stringify(data),token,key,fingerprint])).rows[0];
+        } else {
+          result=(await client.query(route.accountId?'select * from purchase_api.branch_access_write($1,$2::jsonb,$3,$4,$5)':'select * from purchase_api.catalog_write($1,$2::jsonb,$3,$4,$5,$6)',[route.op,JSON.stringify(data),token,key,fingerprint,...(route.accountId?[]:[bytes])])).rows[0];
+        }
       }else{
         result={status:200,body:(await client.query(list||review?'select purchase_api.'+(review?'catalog_review_list':'merchant_catalog_list')+'($1::jsonb,$2) as body':'select purchase_api.'+(route.options?'catalog_options':route.history?'catalog_history':route.accountId?'branch_access_read':'catalog_read')+'($1,$2::jsonb,$3) as body',list||review?[JSON.stringify(data),token]:[route.op,JSON.stringify(data),token])).rows[0].body};
         if(list)result.body=encodeMerchantListCursor(result.body,list.scope);

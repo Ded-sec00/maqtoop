@@ -1,0 +1,91 @@
+<Window x:Class="Maqtoop.Admin.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:Maqtoop.Admin" Title="مقطوب — المراجعة الداخلية" Width="1320" Height="900" MinWidth="1000" MinHeight="700" FlowDirection="RightToLeft" Background="#F5F6F8" FontFamily="Segoe UI" FontSize="14" AutomationProperties.AutomationId="AdminWindow">
+ <Window.Resources>
+  <BooleanToVisibilityConverter x:Key="Visible"/><local:AdminStateLabelConverter x:Key="StateLabel"/><local:FieldCardWidthConverter x:Key="CardWidth"/>
+  <Style x:Key="Section" TargetType="TextBlock"><Setter Property="FontSize" Value="21"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,12,0,12"/></Style>
+  <DataTemplate x:Key="Fields"><ItemsControl ItemsSource="{Binding}" HorizontalAlignment="Stretch"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate><Border Width="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType=ItemsControl},Converter={StaticResource CardWidth}}" Margin="0,0,8,8" Padding="10,8" Background="White"><StackPanel><TextBlock Text="{Binding Label}" Foreground="#6C717B" Margin="0,0,0,3" FontSize="12"/><TextBox Text="{Binding Value,Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Margin="0" Padding="0,3" MinHeight="28"/></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></DataTemplate>
+  <DataTemplate x:Key="Photos"><ItemsControl ItemsSource="{Binding}"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate><Border Background="White" Margin="6" Padding="6"><StackPanel><Image Source="{Binding Source}" Width="180" Height="150" Stretch="Uniform"/><TextBlock Text="{Binding Id}" FontSize="10" MaxWidth="180" TextTrimming="CharacterEllipsis"/></StackPanel></Border></DataTemplate></ItemsControl.ItemTemplate></ItemsControl></DataTemplate>
+ </Window.Resources>
+ <Grid>
+  <Grid.RowDefinitions><RowDefinition Height="86"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+  <Border Background="White" BorderBrush="#E4E5E9" BorderThickness="0,0,0,1" Padding="24,10"><DockPanel><Image FlowDirection="LeftToRight" Source="/Maqtoop.Desktop.UI;component/Assets/Logo.png" Width="118" DockPanel.Dock="Right"/><StackPanel Margin="24,4"><TextBlock Text="المراجعة الداخلية" FontSize="24" FontWeight="Bold"/><TextBlock Text="الكتالوج · لوحة الإدارة" Foreground="#6C717B"/></StackPanel><StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Visibility="{Binding SignedIn,Converter={StaticResource Visible}}"><Button Content="تحديث" Click="RefreshClick"/><Button Content="تسجيل الخروج" Click="LogoutClick" AutomationProperties.AutomationId="AdminLogout"/></StackPanel></DockPanel></Border>
+  <Border Grid.Row="1" Background="#FFF3EF" Padding="24,10"><StackPanel><TextBlock Text="النشر والبيع متوقفان — المراجعة الداخلية لا تعتمد المنتج للنشر." Foreground="#9E303B"/><TextBlock Text="{Binding Status}" TextWrapping="Wrap" Foreground="#9E303B" Margin="0,4,0,0" AutomationProperties.AutomationId="AdminStatus"/></StackPanel></Border>
+  <Grid Grid.Row="2" Visibility="{Binding SignedIn,Converter={StaticResource Visible}}" IsEnabled="{Binding Guard.IsActive}">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="360"/><ColumnDefinition Width="1"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="20">
+    <TextBlock Text="قائمة المراجعة" Style="{StaticResource Section}"/>
+    <StackPanel IsEnabled="{Binding CanNavigate}">
+     <TextBlock Text="بحث الماركة أو الموديل"/><DockPanel><Button Content="بحث" Click="SearchClick" DockPanel.Dock="Left" AutomationProperties.AutomationId="AdminSearch"/><TextBox x:Name="QueryInput" MaxLength="100" AutomationProperties.AutomationId="AdminQuery"/></DockPanel>
+     <TextBlock Text="الحالة" Margin="0,10,0,4"/><ComboBox x:Name="StateInput" SelectedIndex="0" SelectionChanged="StateFilterChanged" AutomationProperties.AutomationId="AdminState"><ComboBoxItem Content="بانتظار المراجعة" Tag="pending_review"/><ComboBoxItem Content="كل الحالات" Tag="all"/><ComboBoxItem Content="مطلوب تعديل" Tag="changes_requested"/><ComboBoxItem Content="مرفوضة" Tag="rejected"/><ComboBoxItem Content="مسودة" Tag="draft"/><ComboBoxItem Content="مسحوبة" Tag="withdrawn"/></ComboBox>
+     <Expander Header="التاجر والفرع" Margin="0,14,0,8"><StackPanel>
+      <TextBlock Text="بحث التجار"/><DockPanel><Button Content="بحث" DockPanel.Dock="Left" Click="MerchantSearchClick"/><TextBox x:Name="MerchantQuery" MaxLength="100" AutomationProperties.AutomationId="AdminMerchantQuery"/></DockPanel>
+      <ComboBox x:Name="MerchantInput" SelectedItem="{Binding SelectedMerchant,Mode=OneWay}" ItemsSource="{Binding Merchants}" DisplayMemberPath="Label" SelectionChanged="MerchantChanged" AutomationProperties.AutomationId="AdminMerchant"/><Button Content="كل التجار" Click="ClearMerchantClick"/><Button Content="تحميل تجار إضافيين" Click="MoreMerchantsClick" AutomationProperties.AutomationId="AdminMoreMerchants"/>
+      <TextBlock Text="بحث فروع التاجر المحدد" Margin="0,12,0,0"/><DockPanel><Button Content="بحث" DockPanel.Dock="Left" Click="BranchSearchClick"/><TextBox x:Name="BranchQuery" MaxLength="100" AutomationProperties.AutomationId="AdminBranchQuery"/></DockPanel>
+      <ComboBox x:Name="BranchInput" SelectedItem="{Binding SelectedBranch,Mode=OneWay}" ItemsSource="{Binding Branches}" DisplayMemberPath="Label" SelectionChanged="BranchChanged" AutomationProperties.AutomationId="AdminBranch"/><Button Content="كل الفروع" Click="ClearBranchClick"/><Button Content="تحميل فروع إضافية" Click="MoreBranchesClick" AutomationProperties.AutomationId="AdminMoreBranches"/>
+     </StackPanel></Expander>
+    </StackPanel>
+    <ListBox x:Name="Queue" ItemsSource="{Binding Drafts}" BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch" IsEnabled="{Binding CanNavigate}" AutomationProperties.AutomationId="AdminQueue"><ListBox.ItemTemplate><DataTemplate><Button Click="OpenClick" Tag="{Binding}" HorizontalContentAlignment="Stretch" Background="White" Foreground="#24232B" AutomationProperties.AutomationId="AdminOpenDraft"><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/><TextBlock Text="{Binding MerchantName}" Foreground="#6C717B"/><TextBlock Text="{Binding State,Converter={StaticResource StateLabel}}" Foreground="#6C717B"/><TextBlock Text="{Binding BranchId,StringFormat=الفرع {0}}" FontSize="11"/></StackPanel></Button></DataTemplate></ListBox.ItemTemplate></ListBox>
+    <Button Content="تحميل مسودات إضافية" Click="MoreDraftsClick" IsEnabled="{Binding CanNavigate}" AutomationProperties.AutomationId="AdminMoreDrafts"/>
+   </StackPanel></ScrollViewer>
+   <Border Grid.Column="1" Background="#E0E2E6"/>
+   <Grid Grid.Column="2" Margin="24"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+    <DockPanel><Button Content="إعادة تحميل" Click="ReloadClick" DockPanel.Dock="Left" IsEnabled="{Binding CanNavigate}" AutomationProperties.AutomationId="AdminReloadDetail"/><TextBlock Text="{Binding Detail.Title}" Style="{StaticResource Section}"/></DockPanel>
+    <TextBlock Grid.Row="1" Text="{Binding DetailContext}" TextWrapping="Wrap" Margin="0,0,0,16" Foreground="#6C717B"/>
+    <TabControl Grid.Row="2" AutomationProperties.AutomationId="AdminDetailTabs">
+     <TabItem Header="البيانات والصور"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="16">
+      <ContentControl Content="{Binding ContentFields}" ContentTemplate="{StaticResource Fields}"/>
+      <TextBlock Text="صور خاصة للمراجعة" Style="{StaticResource Section}"/><ContentControl Content="{Binding DetailImages}" ContentTemplate="{StaticResource Photos}"/>
+      <TextBlock Text="قرارات المراجعة" Style="{StaticResource Section}"/><ContentControl Content="{Binding ReviewFields}" ContentTemplate="{StaticResource Fields}"/>
+      <StackPanel IsEnabled="{Binding CanDecide}"><TextBlock Text="سبب طلب التعديل أو الرفض" FontWeight="SemiBold"/><TextBox x:Name="ReasonInput" MinHeight="90" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="4000" AutomationProperties.AutomationId="AdminReason"/><WrapPanel><Button Content="معاينة طلب تعديل" Click="PreviewChangesClick" AutomationProperties.AutomationId="AdminPreviewChanges"/><Button Content="معاينة الرفض" Click="PreviewRejectClick" AutomationProperties.AutomationId="AdminPreviewReject"/></WrapPanel></StackPanel>
+      <Border Background="White" BorderBrush="#A83F4A" BorderThickness="1" Padding="16" Margin="0,12" Visibility="{Binding HasPreview,Converter={StaticResource Visible}}"><StackPanel><TextBlock Text="معاينة ما سيظهر للتاجر" FontWeight="Bold"/><TextBlock Text="{Binding PreviewText}" TextWrapping="Wrap" Margin="0,12"/><WrapPanel><Button Content="تأكيد القرار" Click="ConfirmClick" IsEnabled="{Binding CanConfirm}" AutomationProperties.AutomationId="AdminConfirmDecision"/><Button Content="رجوع" Click="CancelPreviewClick"/></WrapPanel></StackPanel></Border>
+      <StackPanel Visibility="{Binding HasPending,Converter={StaticResource Visible}}"><TextBlock Text="لم نتأكد من نتيجة القرار. أعد المحاولة للتحقق باستخدام الطلب نفسه." TextWrapping="Wrap"/><Button Content="إعادة محاولة القرار نفسه" Click="RetryClick" AutomationProperties.AutomationId="AdminRetryDecision"/></StackPanel>
+     </StackPanel></ScrollViewer></TabItem>
+     <TabItem Header="خيارات الضمان" AutomationProperties.AutomationId="AdminWarrantyTab">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+       <StackPanel Margin="16">
+        <TextBlock Text="{Binding WarrantyCaption}" Margin="4,4,4,10" Foreground="#535761"/>
+        <ComboBox ItemsSource="{Binding WarrantyOptions}" DisplayMemberPath="Title"
+                  SelectedItem="{Binding SelectedWarrantyOption,Mode=OneWay}" SelectionChanged="WarrantyOptionChanged"
+                  IsEnabled="{Binding CanNavigate}" AutomationProperties.Name="خيار الضمان من النسخة الحالية"
+                  AutomationProperties.AutomationId="AdminWarrantyOption"/>
+        <TextBlock Text="{Binding SelectedWarrantyOption.TermsText}" LineHeight="24" Margin="4,8" AutomationProperties.AutomationId="AdminWarrantyTerms"/>
+        <TextBlock Text="{Binding SelectedWarrantyOption.ApprovalText}" FontWeight="SemiBold" Margin="4,0,4,12" AutomationProperties.AutomationId="AdminWarrantyApprovalStatus"/>
+        <StackPanel Visibility="{Binding CanEditWarranty,Converter={StaticResource Visible}}">
+         <Label Target="{Binding ElementName=WarrantyPriceInput}" Content="سعر العميل بالريال اليمني"/>
+         <TextBox x:Name="WarrantyPriceInput" FlowDirection="LeftToRight" IsUndoEnabled="False"
+                  Text="{Binding WarrantySaleAmount,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
+                  AutomationProperties.AutomationId="AdminWarrantySaleAmount"/>
+         <Label Target="{Binding ElementName=WarrantyAgreementInput}" Content="مرجع اتفاق التاجر الخاص"/>
+         <TextBox x:Name="WarrantyAgreementInput" IsUndoEnabled="False"
+                  Text="{Binding WarrantyAgreementRef,Mode=TwoWay,UpdateSourceTrigger=PropertyChanged}"
+                  AutomationProperties.AutomationId="AdminWarrantyAgreementRef"/>
+         <Button Content="معاينة اعتماد الخيار" HorizontalAlignment="Right" Click="PreviewWarrantyClick"
+                 AutomationProperties.AutomationId="AdminPreviewWarranty"/>
+        </StackPanel>
+        <Border Visibility="{Binding HasWarrantyPreview,Converter={StaticResource Visible}}" Background="White"
+                BorderBrush="#A83F4A" BorderThickness="1" Padding="16" Margin="4,12">
+         <StackPanel>
+          <TextBlock Text="معاينة اعتماد خيار الضمان" FontWeight="SemiBold" FontSize="18"/>
+          <TextBlock Text="{Binding WarrantyPreview.Summary}" LineHeight="24" Margin="0,12" AutomationProperties.AutomationId="AdminWarrantyPreview"/>
+          <WrapPanel>
+           <Button Content="تأكيد اعتماد الخيار" IsEnabled="{Binding CanConfirmWarranty}" Click="ConfirmWarrantyClick" AutomationProperties.AutomationId="AdminConfirmWarranty"/>
+           <Button Content="رجوع" Click="CancelWarrantyClick"/>
+          </WrapPanel>
+         </StackPanel>
+        </Border>
+        <StackPanel Margin="4,10" Visibility="{Binding ShowWarrantyRetry,Converter={StaticResource Visible}}">
+         <TextBlock Text="تعذّر التحقق من نتيجة الاعتماد. يمكنك إعادة إرسال الطلب نفسه."/>
+         <Button Content="إعادة محاولة اعتماد الخيار" Click="RetryWarrantyClick" HorizontalAlignment="Right"
+                 IsEnabled="{Binding CanRetryWarranty}" AutomationProperties.AutomationId="AdminRetryWarranty"/>
+        </StackPanel>
+       </StackPanel>
+      </ScrollViewer>
+     </TabItem>
+     <TabItem Header="سجل النسخ"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="16"><ItemsControl ItemsSource="{Binding Revisions}"><ItemsControl.ItemTemplate><DataTemplate><Button Click="RevisionClick" Tag="{Binding Revision}" HorizontalContentAlignment="Stretch" AutomationProperties.AutomationId="AdminOpenRevision"><StackPanel><TextBlock Text="{Binding Revision,StringFormat=نسخة {0}}" FontWeight="Bold"/><TextBlock Text="{Binding CreatedAt,StringFormat={}{0:yyyy-MM-dd HH:mm}}"/></StackPanel></Button></DataTemplate></ItemsControl.ItemTemplate></ItemsControl><Button Content="تحميل نسخ إضافية" Click="MoreRevisionsClick" AutomationProperties.AutomationId="AdminMoreRevisions"/><TextBlock Text="{Binding RevisionCaption}" TextWrapping="Wrap" Style="{StaticResource Section}"/><ContentControl Content="{Binding RevisionFields}" ContentTemplate="{StaticResource Fields}"/><ContentControl Content="{Binding RevisionImages}" ContentTemplate="{StaticResource Photos}"/></StackPanel></ScrollViewer></TabItem>
+     <TabItem Header="مقارنة النسخ"><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="16"><WrapPanel><StackPanel Width="170"><TextBlock Text="من النسخة"/><ComboBox x:Name="FromRevision" ItemsSource="{Binding Revisions}" DisplayMemberPath="Revision" AutomationProperties.AutomationId="AdminFromRevision"/></StackPanel><StackPanel Width="170"><TextBlock Text="إلى النسخة"/><ComboBox x:Name="ToRevision" ItemsSource="{Binding Revisions}" DisplayMemberPath="Revision" AutomationProperties.AutomationId="AdminToRevision"/></StackPanel><Button Content="عرض المقارنة" Click="CompareClick" AutomationProperties.AutomationId="AdminCompare"/></WrapPanel><Button Content="تحميل نسخ إضافية" Click="MoreRevisionsClick"/><TextBlock Text="{Binding ComparisonCaption}" Style="{StaticResource Section}"/><ContentControl Content="{Binding ComparisonFields}" ContentTemplate="{StaticResource Fields}"/><TextBlock Text="صور النسخة السابقة"/><ContentControl Content="{Binding ComparisonFromImages}" ContentTemplate="{StaticResource Photos}"/><TextBlock Text="صور النسخة المقارنة"/><ContentControl Content="{Binding ComparisonToImages}" ContentTemplate="{StaticResource Photos}"/></StackPanel></ScrollViewer></TabItem>
+    </TabControl>
+   </Grid>
+  </Grid>
+  <Border Grid.Row="2" Background="#F5F6F8"><Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Visible"/><Style.Triggers><DataTrigger Binding="{Binding SignedIn}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Border.Style><ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Width="440" VerticalAlignment="Center" Margin="30"><TextBlock Text="دخول الإدارة" Style="{StaticResource Section}"/><TextBlock Text="حساب إدارة مخول بالمراجعة الداخلية" Foreground="#6C717B" Margin="0,0,0,20"/><TextBlock Text="عنوان الخادم"/><TextBox x:Name="EndpointInput" FlowDirection="LeftToRight" AutomationProperties.AutomationId="AdminEndpoint"/><Button Content="تطبيق عنوان الخادم" Click="ConfigureClick" AutomationProperties.AutomationId="AdminConfigure"/><TextBlock Text="اسم الدخول" Margin="0,12,0,0"/><TextBox x:Name="LoginInput" FlowDirection="LeftToRight" AutomationProperties.AutomationId="AdminLoginName"/><TextBlock Text="كلمة المرور"/><PasswordBox x:Name="PasswordInput" FlowDirection="LeftToRight" AutomationProperties.AutomationId="AdminPassword"/><Button Content="دخول" Click="LoginClick" Margin="0,20,0,0" AutomationProperties.AutomationId="AdminLogin"/><TextBlock Text="الجلسة والصور الخاصة تحفظ في الذاكرة فقط." Foreground="#6C717B" Margin="0,20" TextWrapping="Wrap"/></StackPanel></ScrollViewer></Border>
+  <Border Grid.Row="2" Background="#F5F6F8" Visibility="{Binding IsCovered,Converter={StaticResource Visible}}" AutomationProperties.AutomationId="AdminPrivacyCover"><StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="420"><TextBlock Text="المراجعة محجوبة" Style="{StaticResource Section}"/><TextBlock Text="تجري إعادة التحقق من صلاحية الجلسة قبل عرض البيانات الخاصة." TextWrapping="Wrap"/><Button Content="إعادة التحقق" Click="ResumeClick"/><Button Content="تسجيل الخروج" Click="LogoutClick"/></StackPanel></Border>
+ </Grid>
+</Window>
