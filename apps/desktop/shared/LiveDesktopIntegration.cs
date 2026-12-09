@@ -379,7 +379,22 @@ public sealed partial class InterfaceWindow
     }
 
 #if ADMIN
-    static bool IsReviewPriceField(string label) => label is "سعر التاجر" or "سعر العرض للعميل";
+    static bool IsReviewDisplayField(string label) => label is
+        "سعر التاجر" or "سعر العرض للعميل" or "المتغير" or "الوصف" or "سبب الرفض" or "ملاحظة للتاجر";
+
+    string ReviewFieldValue(string label)
+    {
+        var content = liveSelectedAdminDraft?.Content;
+        return label switch
+        {
+            "سعر العرض للعميل" => CustomerPriceForReview(liveSelectedAdminDraft),
+            "سعر التاجر" => content?["supplyAmount"]?.ToString() is { Length: > 0 } amount ? $"{amount} ر.ي" : "—",
+            "المتغير" => content?["color"]?.ToString() is { Length: > 0 } color ? color : "—",
+            "الوصف" => content?["description"]?.ToString() is { Length: > 0 } description ? description : "—",
+            "سبب الرفض" => "أدخل السبب في نافذة المراجعة",
+            _ => "—"
+        };
+    }
 
     static string CustomerPriceForReview(Draft? draft)
     {

@@ -116,7 +116,7 @@ public sealed partial class InterfaceWindow
                 ShowLiveMessage("قائمة المراجعة", "لا توجد مسودات حاليًا. أنشئ مسودة من تطبيق التاجر أولًا.");
             return true;
         }
-        if (current == "A09" && (label is "اعتماد ونشر" or "رفض بسبب" or "مراجعة" or "حفظ"))
+        if (current == "A09" && (label is "اعتماد ونشر" or "رفض بسبب" or "مراجعة" or "حفظ" or "أرسل السبب"))
         {
             if (liveSelectedAdminDraft != null)
                 ShowAdminWarrantyAndReviewDialog(liveSelectedAdminDraft);

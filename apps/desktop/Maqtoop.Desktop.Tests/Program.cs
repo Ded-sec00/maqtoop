@@ -31,7 +31,11 @@ internal static class Program
                     if (args.Length == 0) await LiveTests.Run();
                 }
             }
-            catch { await Test("runner-completed", "harness", () => Task.FromException(new InvalidOperationException())); }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine(error.StackTrace);
+                await Test("runner-completed", "harness", () => Task.FromException(error));
+            }
             const string configuration =
 #if DEBUG
                 "Debug";
@@ -50,7 +54,12 @@ internal static class Program
     {
         Step=null;
         try { await run().WaitAsync(TimeSpan.FromMinutes(2)); results.Add(new { id, category, passed = true }); }
-        catch(Exception e) { failures++; results.Add(new { id, category, passed = false, errorType=e.GetType().Name, step=Step }); }
+        catch(Exception e) {
+            if (Environment.GetEnvironmentVariable("MAQTOOP_HANDOVER_CONFIG") != null)
+                Console.Error.WriteLine(e.StackTrace);
+            failures++;
+            results.Add(new { id, category, passed = false, errorType=e.GetType().Name, step=Step });
+        }
     }
     internal static Task Test(string id, string category, Action run) => Test(id, category, () => { run(); return Task.CompletedTask; });
     internal static void Check(bool ok) { if (!ok) throw new InvalidOperationException("Acceptance assertion failed"); }

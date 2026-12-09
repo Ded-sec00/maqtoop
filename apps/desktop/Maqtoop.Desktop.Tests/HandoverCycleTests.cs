@@ -65,7 +65,7 @@ internal static class HandoverCycleTests
         pw.Password = password;
         btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        while (!done()) await Task.Delay(50, cts.Token);
+        while (!done() || !btn.IsEnabled) await Task.Delay(50, cts.Token);
     }
 
     static string Sha256Hex(byte[] data) =>
@@ -220,9 +220,12 @@ internal static class HandoverCycleTests
 
             merchantProbe.Navigate("M20");
             merchantProbe.Window.UpdateLayout();
-            Step = "empty-merchant-table-count";
+            var emptyPage = Descendants(merchantProbe.Window).OfType<TextBlock>()
+                .SingleOrDefault(t => t.IsVisible && AutomationProperties.GetName(t) == "عدد نتائج القائمة");
+            Step = $"empty-merchant-table-count-{merchantProbe.ScreenId}-rows{merchantProbe.TableRows}-label-{emptyPage?.Text}";
             Check(merchantProbe.TableRows == 0);
-            Check(Named<TextBlock>(merchantProbe.Window, "عدد نتائج القائمة").Text == "0 سجل");
+            Check(emptyPage?.Text == "0 سجل");
+            Step = "empty-merchant-editor";
             merchantProbe.Navigate("M37");
             merchantProbe.Window.UpdateLayout();
             var m37Boxes = Descendants(merchantProbe.Window).OfType<TextBox>().Select(t => t.Text).ToArray();
@@ -262,6 +265,7 @@ internal static class HandoverCycleTests
             };
             var created = await api.SendDraftAsync(merchantProbe.Token!, CatalogIntents.CreateDraft(branchId, content));
             draftId = created.Id;
+            Step = "open-merchant-draft-and-image";
             await merchantProbe.RefreshAsync();
             await merchantProbe.OpenDraftAsync(draftId);
             merchantProbe.Window.UpdateLayout();
@@ -270,6 +274,10 @@ internal static class HandoverCycleTests
             Check(m37Banner);
             CaptureDpis(merchantProbe.Window, captureDir, "merchant-m37-draft", 96, 120, 144);
 
+            Step = "merchant-scroll-after-refresh";
+            var prevState = merchantProbe.Window.WindowState;
+            var prevHeight = merchantProbe.Window.Height;
+            merchantProbe.Window.WindowState = WindowState.Normal;
             var prevH = merchantProbe.Window.MinHeight;
             merchantProbe.Window.MinHeight = 360;
             merchantProbe.Window.Height = 420;
@@ -279,9 +287,12 @@ internal static class HandoverCycleTests
             var beforeScroll = merchantProbe.ScrollOffset;
             merchantProbe.Navigate("M37");
             merchantProbe.Window.UpdateLayout();
-            Check(beforeScroll > 10 && Math.Abs(merchantProbe.ScrollOffset - beforeScroll) < 2);
-            merchantProbe.Window.Height = 850;
+            var afterScroll = merchantProbe.ScrollOffset;
+            Step = $"merchant-scroll-after-refresh-{beforeScroll:F0}-{afterScroll:F0}";
+            Check(beforeScroll > 10 && Math.Abs(afterScroll - beforeScroll) < 2);
+            merchantProbe.Window.Height = prevHeight;
             merchantProbe.Window.MinHeight = prevH;
+            merchantProbe.Window.WindowState = prevState;
             merchantProbe.Window.UpdateLayout();
 
             Step = "merchant-submit-button";

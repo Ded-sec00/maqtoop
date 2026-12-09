@@ -277,7 +277,7 @@ public sealed partial class InterfaceWindow : Window
 #if ADMIN
                 if (liveMode && current == "A09" && screens.First(s => Text(s, "id") == current)
                     .GetProperty("layers").EnumerateArray().Any(field =>
-                        IsReviewPriceField(Text(field, "fieldLabel")) && Text(field, "label") == displayText &&
+                        IsReviewDisplayField(Text(field, "fieldLabel")) && Text(field, "label") == displayText &&
                         Bounds(field.GetProperty("box")).Contains(b[0], b[1])))
                     return;
 #endif
@@ -337,18 +337,17 @@ public sealed partial class InterfaceWindow : Window
                 {
 #if ADMIN
                     var fieldLabel = Text(node, "fieldLabel");
-                    if (liveMode && current == "A09" && IsReviewPriceField(fieldLabel))
+                    if (liveMode && current == "A09" && IsReviewDisplayField(fieldLabel))
                     {
-                        var amount = liveSelectedAdminDraft?.Content["supplyAmount"]?.ToString();
-                        var price = new TextBlock
+                        var reviewValue = new TextBlock
                         {
-                            Text = fieldLabel == "سعر العرض للعميل" ? CustomerPriceForReview(liveSelectedAdminDraft) :
-                                string.IsNullOrWhiteSpace(amount) ? "—" : $"{amount} ر.ي",
+                            Text = ReviewFieldValue(fieldLabel),
                             FontFamily = arabic, FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
-                            FlowDirection = FlowDirection.RightToLeft, Padding = new Thickness(7, 0, 0, 0)
+                            FlowDirection = FlowDirection.RightToLeft, Padding = new Thickness(7, 0, 0, 0),
+                            TextWrapping = TextWrapping.Wrap
                         };
-                        AutomationProperties.SetName(price, fieldLabel);
-                        element = price;
+                        AutomationProperties.SetName(reviewValue, fieldLabel);
+                        element = reviewValue;
                         break;
                     }
                     if(CreateAdminSpecialInput(node) is FrameworkElement nativeInput){element=nativeInput;break;}

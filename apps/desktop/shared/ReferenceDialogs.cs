@@ -15,7 +15,14 @@ public sealed partial class InterfaceWindow
     void CloseSessionDialogs()
     {
         foreach (var dialog in sessionDialogs.ToArray().Reverse())
-            dialog.Close();
+        {
+            // Deactivated can arrive inside WPF's modal close operation.
+            if (dialog.Content is UIElement content) content.Visibility = Visibility.Hidden;
+            _ = Dispatcher.InvokeAsync(() =>
+            {
+                if (sessionDialogs.Contains(dialog) && dialog.IsVisible) dialog.Close();
+            });
+        }
     }
 
     async Task RunLiveActionAsync(Func<Task> action)
@@ -106,7 +113,8 @@ public sealed partial class InterfaceWindow
         // These dialogs return their result through callbacks, so close can animate without changing it.
         dialog.Closing += (_, e) =>
         {
-            if (closing || liveClosing || (protectedDialog && liveGuard?.IsActive != true) ||
+            if (closing || liveClosing || surface.Visibility != Visibility.Visible ||
+                (protectedDialog && liveGuard?.IsActive != true) ||
                 !SystemParameters.ClientAreaAnimation) return;
             e.Cancel = true;
             closing = true;
