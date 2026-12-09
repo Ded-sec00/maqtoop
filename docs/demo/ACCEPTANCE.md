@@ -1,5 +1,29 @@
 # قبول ديمو مقطوب | الدفعة الأولى
 
+## إعادة التحقق من مرشح Windows
+
+في 9 ديسمبر 2026، بُني الحل محليًا بإعداد Release و.NET 10.0.404 بلا أخطاء أو تحذيرات. نجح فحص الإدارة في 765 تفاعلًا و44 شاشة، وفحص التاجر في 252 تفاعلًا و15 شاشة. اجتازت تجربة التسليم 5 حالات على PostgreSQL 16.16 بعد تطبيق 14 ترحيلة على قاعدة فارغة، ثم حالتين بعد إيقاف الخادم والقاعدة وإعادة تشغيلهما. بقيت المسودة وصورتها ونسخة اعتماد الضمان قابلة للقراءة بعد إعادة التشغيل. الأدلة محلية ومصطنعة.
+
+شغّل الأوامر من جذر المستودع على Windows بحساب عادي. يستخدم البناء إصدار .NET المثبت في `global.json`. تُنشئ تجربة التسليم قاعدة PostgreSQL مؤقتة وتعيد تشغيلها على البيانات المصطنعة نفسها. يحفظ المشغّل تقرير المرحلتين والصور في مجلد مؤقت محلي ويعرض مساره عند النجاح.
+
+```powershell
+npm ci --prefix backend
+npm ci --prefix db/first_purchase
+./scripts/dev/install-desktop-sdk.ps1
+./.tools/dotnet/dotnet.exe build apps/desktop/Maqtoop.Desktop.slnx -c Release
+node scripts/dev/handover-cycle-e2e.mjs
+```
+
+يعتمد فحص أصول وتصميم Windows على [مشغّل فحص الواجهات](../../scripts/dev/verify-native-interfaces.ps1). يستخدم كل دور مجلد أدلة جديدًا ويصدر تقرير التفاعلات وعدد الشاشات. تجربة قبول الديمو عبر الخادم لها أمر مستقل أعلاه.
+
+```powershell
+$interfaceEvidence = Join-Path ([IO.Path]::GetTempPath()) ('maqtoop-native-' + [guid]::NewGuid().ToString('N'))
+./scripts/dev/verify-native-interfaces.ps1 -App admin -OutputPath (Join-Path $interfaceEvidence admin)
+./scripts/dev/verify-native-interfaces.ps1 -App merchant -OutputPath (Join-Path $interfaceEvidence merchant)
+```
+
+مسارات قبول النسخة الدائمة المتبقية وأمثلة الاختبار في [توجيهات أداة علي](../agents/توجيهات%20إلى%20علي%20ماجي.txt).
+
 ## نتائج تصحيح دفعة 9 ديسمبر 2026
 
 - في A09 يعرض كل حقل قيمته من المسودة. ثبت أن سعر التوريد `54000.25`، وأن سعر العميل يعرض «بانتظار الاعتماد» ثم `59500.50` بعد اعتماد خيار الضمان، ويظل محفوظًا بعد إعادة التشغيل. يستعمل الوصف واللون حقليهما الفعليين. تتطلب العمولة إدخال القيمة المعتمدة.
