@@ -1,0 +1,18 @@
+{
+  "migrations": [
+    { "version": "001", "name": "purchase_core", "path": "db/first_purchase/schema.sql" },
+    { "version": "002", "name": "security_isolation", "path": "db/first_purchase/security.sql" },
+    { "version": "003", "name": "http_protocol", "path": "db/first_purchase/http.sql" },
+    { "version": "004", "name": "accounts_and_sessions", "path": "db/first_purchase/accounts.sql" },
+    { "version": "005", "name": "catalog_drafts", "path": "db/first_purchase/catalog_drafts.sql" },
+    { "version": "006", "name": "branch_permissions", "path": "db/first_purchase/branch_permissions.sql" },
+    { "version": "007", "name": "merchant_draft_list", "path": "db/first_purchase/merchant_draft_list.sql" },
+    { "version": "008", "name": "catalog_history", "path": "db/first_purchase/catalog_history.sql" },
+    { "version": "009", "name": "admin_review_list", "path": "db/first_purchase/admin_review_list.sql" },
+    { "version": "010", "name": "catalog_options", "path": "db/first_purchase/catalog_options.sql" },
+    { "version": "011", "name": "catalog_warranty", "path": "db/first_purchase/catalog_warranty.sql" },
+    { "version": "012", "name": "catalog_warranty_matching", "path": "db/first_purchase/catalog_warranty_matching.sql" },
+    { "version": "013", "name": "demo_catalog_and_accounts", "path": "db/migrations/013_demo_catalog_and_accounts.sql" },
+    { "version": "014", "name": "demo_commerce_and_ops", "path": "db/migrations/014_demo_commerce_and_ops.sql" }
+  ]
+}

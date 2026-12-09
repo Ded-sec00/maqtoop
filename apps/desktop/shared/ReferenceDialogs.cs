@@ -1,0 +1,166 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+
+namespace Maqtoop.Desktop;
+
+public sealed partial class InterfaceWindow
+{
+    bool liveActionPending;
+    readonly List<Window> sessionDialogs = new();
+
+    void CloseSessionDialogs()
+    {
+        foreach (var dialog in sessionDialogs.ToArray().Reverse())
+            dialog.Close();
+    }
+
+    async Task RunLiveActionAsync(Func<Task> action)
+    {
+        if (liveActionPending) return;
+        liveActionPending = true;
+        try { await action(); }
+        finally { liveActionPending = false; }
+    }
+
+    static void FadeIn(UIElement element, double startingOpacity)
+    {
+        element.BeginAnimation(OpacityProperty, new DoubleAnimation(startingOpacity, 1,
+            TimeSpan.FromMilliseconds(150))
+        {
+            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        });
+    }
+
+    void ShowReferenceDialog(Window dialog)
+    {
+        var protectedDialog = liveMode && liveGuard?.Current != null;
+        if (protectedDialog && liveGuard?.IsActive != true) return;
+        var content = (UIElement)dialog.Content;
+        dialog.Content = null;
+        dialog.WindowStyle = WindowStyle.None;
+        dialog.AllowsTransparency = true;
+        dialog.Background = Brushes.Transparent;
+        dialog.ResizeMode = ResizeMode.NoResize;
+        dialog.ShowInTaskbar = false;
+        dialog.MaxHeight = SystemParameters.WorkArea.Height - 24;
+        dialog.MaxWidth = SystemParameters.WorkArea.Width - 24;
+        dialog.FlowDirection = FlowDirection.LeftToRight;
+        dialog.FontFamily = arabic;
+        dialog.UseLayoutRounding = true;
+        dialog.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[0]);
+        RenderOptions.SetBitmapScalingMode(dialog, BitmapScalingMode.HighQuality);
+
+        var heading = new DockPanel { Margin = new Thickness(14, 8, 14, 8), LastChildFill = true };
+        var close = new Button
+        {
+            Content = "×", FontSize = 19, Width = 34, Height = 34, Padding = new Thickness(0)
+        };
+        AutomationProperties.SetName(close, "إغلاق النافذة");
+        DockPanel.SetDock(close, Dock.Right);
+        close.Click += (_, _) => dialog.Close();
+        heading.Children.Add(close);
+        heading.Children.Add(new TextBlock
+        {
+            Text = dialog.Title, FontWeight = FontWeights.Bold, FontSize = 17,
+            Foreground = ColorBrush("#171a20"), VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0)
+        });
+
+        var panel = new DockPanel { LastChildFill = true, FlowDirection = FlowDirection.RightToLeft };
+        var header = new Border
+        {
+            Background = ColorBrush("#fcfcfd"), BorderBrush = ColorBrush("#e7e8ec"),
+            BorderThickness = new Thickness(0, 0, 0, 1), Child = heading
+        };
+        DockPanel.SetDock(header, Dock.Top);
+        panel.Children.Add(header);
+        panel.Children.Add(content);
+        var surface = new Border
+        {
+            Background = Brushes.White, BorderBrush = ColorBrush("#e7e8ec"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            FlowDirection = FlowDirection.LeftToRight, Child = panel
+        };
+        dialog.Content = surface;
+        var owner = dialog.Owner;
+        var previousFocus = Keyboard.FocusedElement;
+        bool closing = false;
+        dialog.Loaded += (_, _) =>
+        {
+            if (SystemParameters.ClientAreaAnimation) FadeIn(surface, 0.5);
+            if (!content.IsKeyboardFocusWithin) content.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+        };
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && !e.Handled)
+            {
+                e.Handled = true;
+                dialog.Close();
+            }
+        };
+        // These dialogs return their result through callbacks, so close can animate without changing it.
+        dialog.Closing += (_, e) =>
+        {
+            if (closing || liveClosing || (protectedDialog && liveGuard?.IsActive != true) ||
+                !SystemParameters.ClientAreaAnimation) return;
+            e.Cancel = true;
+            closing = true;
+            surface.IsEnabled = false;
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120));
+            fade.Completed += (_, _) => { if (dialog.IsVisible) dialog.Close(); };
+            surface.BeginAnimation(OpacityProperty, fade);
+        };
+        if (protectedDialog) sessionDialogs.Add(dialog);
+        try { dialog.ShowDialog(); }
+        finally { sessionDialogs.Remove(dialog); }
+        if (owner?.IsActive == true && previousFocus is UIElement { IsVisible: true } target)
+            Keyboard.Focus(target);
+    }
+
+    bool ShowReferencePrompt(Window owner, string title, string message, string? acceptLabel = null)
+    {
+        bool confirmed = false;
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 16, 0, 0)
+        };
+        var confirm = new Button
+        {
+            Content = acceptLabel ?? "حسنًا", MinWidth = 82,
+            Background = ColorBrush("#e60022"), Foreground = Brushes.White
+        };
+        var body = new DockPanel { Margin = new Thickness(18), LastChildFill = true };
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        body.Children.Add(buttons);
+        body.Children.Add(new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }
+        });
+        var dialog = new Window
+        {
+            Owner = owner, Title = title, Content = body, Width = 460,
+            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        if (acceptLabel != null)
+        {
+            var cancel = new Button { Content = "إلغاء", MinWidth = 82, Margin = new Thickness(0, 0, 8, 0) };
+            cancel.Click += (_, _) => dialog.Close();
+            buttons.Children.Add(cancel);
+        }
+        confirm.Click += (_, _) =>
+        {
+            confirmed = true;
+            dialog.Close();
+        };
+        buttons.Children.Add(confirm);
+        ShowReferenceDialog(dialog);
+        return confirmed;
+    }
+}

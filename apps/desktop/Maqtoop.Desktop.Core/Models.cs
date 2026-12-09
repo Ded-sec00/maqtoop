@@ -10,11 +10,19 @@ public sealed record Identity(string AccountId, string LoginName, string Role);
 public sealed record OptionItem(string Id, string Label);
 public sealed record Page<T>(IReadOnlyList<T> Items, bool HasMore, string? NextCursor = null);
 public sealed record WarrantyApproval(int OptionIndex, string SaleAmount, string AgreementRef);
+public sealed record WarrantyCommitment(int OptionIndex, string OfferId, string MerchantId, string AgreementRef);
+public sealed record AdminAccountItem(string Id, string LoginName, string IdentityId, string Role, bool Active, string? MerchantId, string? CustomerId, string DisplayName);
+public sealed record AdminSkuItem(string SkuId, string Name);
+public sealed record AdminOfferItem(string OfferId, string StockId, string BranchId, string MerchantId, string MerchantName, string SkuId, int OnHand, string SupplyAmount, string CommissionRate, bool Eligible);
+public sealed record AdminAuditItem(string Id, string Actor, string Operation, string Resource, int? FromVersion, int? ToVersion, DateTimeOffset RecordedAt);
 public sealed record Draft(string Id, string BranchId, string State, int Version, int Revision,
     JsonObject Content, IReadOnlyList<JsonObject> Reviews, string? MerchantId = null,
     string? MerchantName = null, DateTimeOffset? CreatedAt = null)
 {
     public IReadOnlyList<WarrantyApproval> WarrantyApprovals { get; init; } = [];
+    public IReadOnlyList<WarrantyCommitment> WarrantyCommitments { get; init; } = [];
+    public string? ProductSkuId { get; init; }
+    public bool Published { get; init; }
     public string Title => (Content["suggestedTitle"]?.GetValue<string>() ?? $"{Content["brand"]} {Content["model"]}").Trim();
     public IReadOnlyList<string> MediaIds => ReadMedia(Content);
     internal static IReadOnlyList<string> ReadMedia(JsonObject? content) =>
@@ -73,6 +81,84 @@ public static class CatalogIntents
             ["saleAmount"] = saleAmount, ["agreementRef"] = agreementRef
         });
     }
+    public static WriteIntent CreateMerchant(string name) =>
+        WriteIntent.New("POST", ["v1", "admin", "merchants"], new() { ["name"] = name.Trim() });
+    public static WriteIntent CreateBranch(string merchantId, string name, bool isRestaurant = false, string deliveryMode = "maqtoop", bool codEnabled = false, string codMaxRoadKm = "5.00", bool operationsApproved = false, string approvalNote = "") =>
+        WriteIntent.New("POST", ["v1", "admin", "merchants", merchantId, "branches"], new()
+        {
+            ["name"] = name.Trim(), ["city"] = "Sanaa", ["isRestaurant"] = isRestaurant,
+            ["deliveryMode"] = deliveryMode, ["codEnabled"] = codEnabled,
+            ["codMaxRoadKm"] = codMaxRoadKm, ["operationsApproved"] = operationsApproved, ["approvalNote"] = approvalNote
+        });
+    public static WriteIntent SetDeliveryPolicy(string branchId, int expectedVersion, string deliveryMode, bool codEnabled, string codMaxRoadKm, bool operationsApproved, string approvalNote) =>
+        WriteIntent.New("POST", ["v1", "admin", "branches", branchId, "delivery-policy"], new()
+        {
+            ["expectedVersion"] = expectedVersion, ["deliveryMode"] = deliveryMode, ["codEnabled"] = codEnabled,
+            ["codMaxRoadKm"] = codMaxRoadKm, ["operationsApproved"] = operationsApproved, ["approvalNote"] = approvalNote
+        });
+    public static WriteIntent CreateIdentity(string actor, string displayName, string? merchantId = null)
+    {
+        var body = new JsonObject { ["actor"] = actor, ["displayName"] = displayName.Trim() };
+        if (!string.IsNullOrWhiteSpace(merchantId)) body["merchantId"] = merchantId;
+        return WriteIntent.New("POST", ["v1", "admin", "identities"], body);
+    }
+    public static WriteIntent CreateAccount(string identityId, string loginName, string password) =>
+        WriteIntent.New("POST", ["v1", "accounts"], new()
+        {
+            ["identityId"] = identityId, ["loginName"] = loginName.Trim(), ["password"] = password
+        });
+    public static WriteIntent ToggleAccount(string accountId, bool enable) =>
+        WriteIntent.New("POST", ["v1", "accounts", accountId, enable ? "enable" : "disable"], new JsonObject());
+    public static WriteIntent GrantBranch(string accountId, string branchId, int expectedVersion, string reason) =>
+        WriteIntent.New("POST", ["v1", "admin", "accounts", accountId, "branches", branchId, "grant"], new()
+        {
+            ["expectedVersion"] = expectedVersion, ["reason"] = reason.Trim()
+        });
+    public static WriteIntent CreateSku(string name) =>
+        WriteIntent.New("POST", ["v1", "admin", "catalog", "skus"], new() { ["name"] = name.Trim() });
+    public static WriteIntent CreateOffer(string branchId, string skuId, int onHand, string supplyAmount, string commissionRate) =>
+        WriteIntent.New("POST", ["v1", "admin", "catalog", "offers"], new()
+        {
+            ["branchId"] = branchId, ["skuId"] = skuId, ["onHand"] = onHand,
+            ["supplyAmount"] = supplyAmount, ["commissionRate"] = commissionRate
+        });
+    public static WriteIntent LinkProduct(string id, int version, int revision, string skuId) =>
+        WriteIntent.New("POST", ["v1", "admin", "catalog", "submissions", id, "product-link"], new()
+        {
+            ["expectedVersion"] = version, ["expectedRevision"] = revision, ["skuId"] = skuId
+        });
+    public static WriteIntent CommitWarranty(string id, int version, int revision, int optionIndex, string offerId, string merchantId, string agreementRef) =>
+        WriteIntent.New("POST", ["v1", "admin", "catalog", "submissions", id, "warranty-commitments"], new()
+        {
+            ["expectedVersion"] = version, ["expectedRevision"] = revision, ["optionIndex"] = optionIndex,
+            ["offerId"] = offerId, ["merchantId"] = merchantId, ["agreementRef"] = agreementRef.Trim()
+        });
+    public static WriteIntent PublishSubmission(string id, int version, int revision) =>
+        WriteIntent.New("POST", ["v1", "admin", "catalog", "submissions", id, "publish"], new()
+        {
+            ["expectedVersion"] = version, ["expectedRevision"] = revision
+        });
+    public static WriteIntent AssignCourier(string orderId, string courierLogin) =>
+        WriteIntent.New("POST", ["v1", "admin", "orders", orderId, "assign-courier"], new()
+        {
+            ["courierLogin"] = courierLogin.Trim()
+        });
+    public static WriteIntent CreateMerchantPos(string branchId, string title, int quantity, string unitAmount) =>
+        WriteIntent.New("POST", ["v1", "merchant", "pos"], new()
+        {
+            ["branchId"] = branchId, ["title"] = title.Trim(), ["quantity"] = quantity, ["unitAmount"] = unitAmount
+        });
+    public static WriteIntent CreateMerchantBatch(string branchId, string supplierName, string invoiceRef, int quantity, string unitCost) =>
+        WriteIntent.New("POST", ["v1", "merchant", "batches"], new()
+        {
+            ["branchId"] = branchId, ["supplierName"] = supplierName.Trim(), ["invoiceRef"] = invoiceRef.Trim(),
+            ["quantity"] = quantity, ["unitCost"] = unitCost
+        });
+    public static WriteIntent SendMessage(string channel, string body) =>
+        WriteIntent.New("POST", ["v1", "messages"], new()
+        {
+            ["channel"] = channel, ["body"] = body.Trim()
+        });
 }
 public sealed class UploadIntent
 {

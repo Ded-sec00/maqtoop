@@ -17,4 +17,8 @@ public interface ICatalogApi : IDisposable
     Task<JsonObject> CompareAsync(string token, string role, string id, int from, int to);
     Task<Draft> SendDraftAsync(string token, WriteIntent intent);
     Task<string> UploadImageAsync(string token, UploadIntent intent);
+    Task<JsonObject> SendJsonAsync(string token, WriteIntent intent) => throw new NotImplementedException();
+    Task<JsonObject> GetJsonAsync(string token, string[] segments) => throw new NotImplementedException();
+    Task<JsonArray> GetJsonArrayAsync(string token, string[] segments) => throw new NotImplementedException();
+    Task<bool> ReadyAsync() => Task.FromResult(false);
 }

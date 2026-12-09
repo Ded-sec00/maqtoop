@@ -1,6 +1,40 @@
 using System.Windows;
+using Maqtoop.Desktop;
 namespace Maqtoop.Admin;
 public partial class App : Application
 {
- protected override void OnStartup(StartupEventArgs e) { base.OnStartup(e); try { new MainWindow().Show(); } catch (Exception) { MessageBox.Show("تعذر فتح التطبيق. تحقق من عنوان الخادم MAQTOOP_API_URL.", "مقطوب"); Shutdown(1); } }
+ protected override void OnStartup(StartupEventArgs e)
+ {
+  base.OnStartup(e);
+  if (InterfaceWindow.TryRunCommandLine(e.Args, "admin", this)) return;
+  try
+  {
+   if (e.Args.Contains("--legacy")) { new MainWindow().Show(); return; }
+   new InterfaceWindow("admin", InterfaceWindow.StartupApiAddress("admin")).Show();
+  }
+  catch (Exception)
+  {
+   MessageBox.Show("تعذر فتح التطبيق. تحقق من عنوان الخادم MAQTOOP_API_URL.", "مقطوب");
+   Shutdown(1);
+  }
+ }
+}
+
+public sealed class AdminInterfaceProbe : IDisposable
+{
+    readonly InterfaceWindow window;
+    public AdminInterfaceProbe(Uri apiUri) => window = new InterfaceWindow("admin", apiUri);
+    public Window Window => window;
+    public string ScreenId => window.LiveScreenId;
+    public int TableRows => window.LiveTableRows;
+    public double ScrollOffset => window.LiveScrollOffset;
+    public void SetScrollOffset(double offset) => window.SetLiveScrollOffset(offset);
+    public string? Token => window.LiveToken;
+    public Maqtoop.Desktop.Core.Draft? SelectedDraft => window.LiveSelectedAdminDraftForTest;
+    public int ImageCount => window.LiveAdminImageCount;
+    public void Navigate(string id) => window.LiveNavigate(id);
+    public Task RefreshAsync() => window.LiveRefreshForTestAsync();
+    public Task OpenDraftAsync(string draftId) => window.LiveOpenDraftForTestAsync(draftId);
+    public Task<bool> LoginAsync(string login, string password) => window.LiveLoginForTestAsync(login, password);
+    public void Dispose() => window.Close();
 }

@@ -22,6 +22,23 @@ function routeFor(method,path){
   if(access&&((!access[2]&&method==='GET')||(access[2]&&method==='POST')))
     return {op:'access/'+(access[3]||'list'),accountId:access[1],...(access[2]?{branchId:access[2]}:{})};
   const root='/v1/merchant/catalog/submissions';const admin='/v1/admin/catalog/submissions';
+  if(method==='POST'&&path==='/v1/admin/merchants')return {adminDemo:true,write:true,op:'merchants/create'};
+  const branchCreate=path.match(/^\/v1\/admin\/merchants\/([^/]+)\/branches$/);
+  if(method==='POST'&&branchCreate)return {adminDemo:true,write:true,op:'branches/create',merchantId:branchCreate[1]};
+  const branchPolicy=path.match(/^\/v1\/admin\/branches\/([^/]+)\/delivery-policy$/);
+  if(method==='POST'&&branchPolicy)return {adminDemo:true,write:true,op:'branches/delivery-policy',branchId:branchPolicy[1]};
+  if(method==='POST'&&path==='/v1/admin/identities')return {adminDemo:true,write:true,op:'identities/create'};
+  if(method==='GET'&&path==='/v1/admin/catalog/skus')return {adminDemo:true,write:false,op:'skus/list'};
+  if(method==='POST'&&path==='/v1/admin/catalog/skus')return {adminDemo:true,write:true,op:'skus/create'};
+  if(method==='GET'&&path==='/v1/admin/catalog/offers')return {adminDemo:true,write:false,op:'offers/list'};
+  if(method==='POST'&&path==='/v1/admin/catalog/offers')return {adminDemo:true,write:true,op:'offers/create'};
+  if(method==='GET'&&path==='/v1/admin/audit')return {adminDemo:true,write:false,op:'audit/list'};
+  const linkSku=path.match(/^\/v1\/admin\/catalog\/submissions\/([^/]+)\/product-link$/);
+  if(method==='POST'&&linkSku)return {adminDemo:true,write:true,op:'review/product-link',id:linkSku[1]};
+  const commitment=path.match(/^\/v1\/admin\/catalog\/submissions\/([^/]+)\/warranty-commitments$/);
+  if(method==='POST'&&commitment)return {adminDemo:true,write:true,op:'review/warranty-commitment',id:commitment[1]};
+  const publishSub=path.match(/^\/v1\/admin\/catalog\/submissions\/([^/]+)\/publish$/);
+  if(method==='POST'&&publishSub)return {adminDemo:true,write:true,op:'review/publish',id:publishSub[1]};
   if(method==='POST'&&path===root)return {op:'draft/create'};
   if(method==='GET'&&path===root)return {op:'draft/list'};
   if(method==='GET'&&path===admin)return {op:'review/list'};
@@ -41,10 +58,11 @@ function routeFor(method,path){
   if(actor==='admin'&&action==='decision'&&method==='POST')return {op:'review/decision',id};
   return null;
 }
-export function createCatalog({gateway,actorPool,configuredLogins,testHooks}){
+export function createCatalog({gateway,actorPool,configuredLogins,testHooks,demo=false}){
   const allowed=new Set(configuredLogins);
   return async function handle(request,response,{requestId,readBody}){
     const url=new URL(request.url,'http://localhost');
+    if(demo&&request.method==='GET'&&url.pathname==='/v1/catalog/handsets')return null;
     const route=routeFor(request.method,url.pathname);if(!route)return null;
     let cursor;
     if(url.search&&!['draft/list','review/list'].includes(route.op)&&!route.history&&!route.options){
@@ -53,6 +71,7 @@ export function createCatalog({gateway,actorPool,configuredLogins,testHooks}){
     }
     if(route.id&&!uuid.test(route.id))throw invalid();
     if(route.accountId&&!uuid.test(route.accountId))throw invalid();
+    if(route.merchantId&&!/^[1-9][0-9]{0,18}$/.test(route.merchantId))throw invalid();
     if(route.branchId&&!/^[1-9][0-9]{0,18}$/.test(route.branchId))throw invalid();
     const authorization=request.headers.authorization;
     if(typeof authorization!=='string'||!/^Bearer [A-Za-z0-9_-]{20,256}$/.test(authorization))throw new AuthError(401,'INVALID_SESSION','الجلسة غير صالحة');
@@ -80,11 +99,18 @@ export function createCatalog({gateway,actorPool,configuredLogins,testHooks}){
       }else if(raw.length)throw invalid();
     }
     if(route.accountId&&['accountId','branchId'].some(k=>Object.hasOwn(body,k)))throw invalid();
-    const data={...body,...list?.data,...history,...review,...options,...(route.id?{id:route.id}:{}),...(route.accountId?{accountId:route.accountId}:{}),...(route.branchId?{branchId:route.branchId}:{}),...(cursor?{cursor}:{})};
+    const data={...body,...list?.data,...history,...review,...options,...(route.id?{id:route.id}:{}),...(route.accountId?{accountId:route.accountId}:{}),...(route.merchantId?{merchantId:route.merchantId}:{}),...(route.branchId?{branchId:route.branchId}:{}),...(cursor?{cursor}:{})};
     const client=await actorPool(login).connect();let transaction=false;
     try{
       await client.query('begin');transaction=true;let result;
-      if(write){
+      if(route.adminDemo){
+        if(write){
+          const fingerprint=hash(canonical(data));
+          result=(await client.query('select * from purchase_api.admin_demo_write($1,$2::jsonb,$3,$4,$5)',[route.op,JSON.stringify(data),token,key,fingerprint])).rows[0];
+        }else{
+          result={status:200,body:(await client.query('select purchase_api.admin_demo_read($1,$2::jsonb,$3) as body',[route.op,JSON.stringify(data),token])).rows[0].body};
+        }
+      }else if(write){
         const fingerprint=hash(canonical(data)+(bytes?'|'+hash(bytes):''));
         if (route.op === 'review/warranty-approval') {
           result = (await client.query('select * from purchase_api.approve_catalog_warranty($1::jsonb,$2,$3,$4)',
@@ -112,7 +138,7 @@ export function createCatalog({gateway,actorPool,configuredLogins,testHooks}){
     }catch(error){
       if(transaction)await client.query('rollback').catch(()=>{});
       testHooks?.onError?.(error);
-      if(error.code==='P0001'&&['CATALOG_POLICY_NOT_CONFIGURED','CATALOG_VERSION_CONFLICT','CATALOG_STATE_CONFLICT','BRANCH_VERSION_CONFLICT','BRANCH_TARGET_NOT_ELIGIBLE'].includes(error.message))
+      if(error.code==='P0001'&&['CATALOG_POLICY_NOT_CONFIGURED','CATALOG_VERSION_CONFLICT','CATALOG_STATE_CONFLICT','BRANCH_VERSION_CONFLICT','BRANCH_TARGET_NOT_ELIGIBLE','DEMO_POOL_NOT_CONFIGURED'].includes(error.message))
         throw new AuthError(409,error.message,'تعذر الإجراء بحالة الطلب أو السياسات الحالية');
       throw error;
     }finally{client.release();}

@@ -211,4 +211,38 @@ void main() {
     owner.suspend();
     expect(e.content, isEmpty);
   });
+  test('warranty options validation, add/remove, and save payload', () async {
+    for (final entry in fields.entries) {
+      e.setField(entry.key, entry.value);
+    }
+    e.addWarrantyOption();
+    expect(e.warrantyOptions.length, 1);
+    e.setWarrantyField(0, 'duration', 12);
+    e.setWarrantyField(0, 'unit', 'month');
+    e.setWarrantyField(0, 'guarantorKind', 'supplier');
+    e.setWarrantyField(0, 'guarantorName', 'ضامن تجريبي');
+    e.setWarrantyField(0, 'coverage', 'عيوب التصنيع');
+    e.setWarrantyField(0, 'exclusions', 'الكسر');
+    e.setWarrantyField(0, 'claimProcedure', 'عبر مقطوب');
+    e.setWarrantyField(0, 'startTerms', 'عند التسليم');
+    e.setWarrantyField(0, 'replacementTerms', 'يكمل المدة');
+    expect(e.warrantyValidationError, isNull);
+    expect(e.valid, true);
+    api.write = (c) async => DraftItem(
+      id: 'd',
+      branchId: '1',
+      state: 'draft',
+      version: 1,
+      revision: 1,
+      content: c,
+    );
+    await e.save();
+    expect(api.calls.last['warrantyOptions'], hasLength(1));
+    e.setWarrantyField(0, 'duration', 10000);
+    expect(e.warrantyValidationError, isNotNull);
+    expect(e.valid, false);
+    e.removeWarrantyOption(0);
+    expect(e.warrantyOptions, isEmpty);
+    expect(e.valid, true);
+  });
 }

@@ -1,4 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Maqtoop.Desktop.Core/Maqtoop.Desktop.Core.csproj"/><ProjectReference Include="../Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj"/></ItemGroup>
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>ADMIN</DefineConstants>
+    <AssemblyName>Maqtoop.Admin</AssemblyName>
+    <ApplicationIcon>../../../packages/maqtoop_ui/assets/media/brand.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Maqtoop.Desktop.Core/Maqtoop.Desktop.Core.csproj"/>
+    <ProjectReference Include="../Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj"/>
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
+    <Page Include="../shared/Views/*.xaml" Link="Views/%(Filename)%(Extension)" />
+    <Content Include="../../../packages/maqtoop_ui/assets/**/*" Link="assets/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

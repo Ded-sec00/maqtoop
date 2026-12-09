@@ -1,6 +1,41 @@
 using System.Windows;
+using Maqtoop.Desktop;
 namespace Maqtoop.Merchant;
 public partial class App : Application
 {
-    protected override void OnStartup(StartupEventArgs e) { base.OnStartup(e); new MainWindow().Show(); }
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        if (InterfaceWindow.TryRunCommandLine(e.Args, "merchant", this)) return;
+        try
+        {
+            if (e.Args.Contains("--legacy")) { new MainWindow().Show(); return; }
+            new InterfaceWindow("merchant", InterfaceWindow.StartupApiAddress("merchant")).Show();
+        }
+        catch (Exception)
+        {
+            MessageBox.Show("تعذر فتح التطبيق. تحقق من عنوان الخادم MAQTOOP_API_URL.", "مقطوب");
+            Shutdown(1);
+        }
+    }
+}
+
+public sealed class MerchantInterfaceProbe : IDisposable
+{
+    readonly InterfaceWindow window;
+    public MerchantInterfaceProbe(Uri apiUri) => window = new InterfaceWindow("merchant", apiUri);
+    public Window Window => window;
+    public string ScreenId => window.LiveScreenId;
+    public int TableRows => window.LiveTableRows;
+    public double ScrollOffset => window.LiveScrollOffset;
+    public void SetScrollOffset(double offset) => window.SetLiveScrollOffset(offset);
+    public string? Token => window.LiveToken;
+    public Maqtoop.Desktop.Core.Draft? EditingDraft => window.LiveEditingMerchantDraftForTest;
+    public int BranchCount => window.LiveMerchantBranchCount;
+    public int ImageCount => window.LiveMerchantImageCount;
+    public void Navigate(string id) => window.LiveNavigate(id);
+    public Task RefreshAsync() => window.LiveRefreshForTestAsync();
+    public Task OpenDraftAsync(string draftId) => window.LiveOpenDraftForTestAsync(draftId);
+    public Task<bool> LoginAsync(string login, string password) => window.LiveLoginForTestAsync(login, password);
+    public void Dispose() => window.Close();
 }

@@ -24,6 +24,7 @@ try {
         [Environment]::SetEnvironmentVariable("MAQTOOP_$($role.ToUpperInvariant())_RUNTIME", $runtime, 'Process')
         $fixtureScript = Join-Path $repoRoot "scripts/dev/$role-sandbox.mjs"
         $process = Start-Process node -WindowStyle Hidden -ArgumentList @(('"' + $fixtureScript + '"'), '--runtime-file', ('"' + $runtime + '"')) -PassThru -RedirectStandardOutput (Join-Path $privateDirectory "$role.log") -RedirectStandardError (Join-Path $privateDirectory "$role.err")
+        $null = $process.Handle
         $fixtures += @{ Process=$process; Runtime=$runtime; Role=$role }
     }
     foreach ($fixture in $fixtures) {

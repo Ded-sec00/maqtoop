@@ -111,7 +111,83 @@ class DraftEditorController extends ChangeNotifier {
     }
     return (_content['description'] ?? '').toString().length <= 4000 &&
         (_content['proposedWarranty'] ?? '').toString().length <= 2000 &&
+        warrantyValidationError == null &&
         _ids.length <= 10;
+  }
+
+  List<Map<String, dynamic>> get warrantyOptions {
+    final raw = _content['warrantyOptions'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList(growable: false);
+  }
+
+  String? get warrantyValidationError {
+    final raw = _content['warrantyOptions'];
+    if (raw == null) return null;
+    if (raw is! List || raw.length > 12) return 'الحد الأقصى 12 خيار ضمان.';
+    for (var i = 0; i < raw.length; i++) {
+      final item = raw[i];
+      if (item is! Map) return 'تحقق من خيار الضمان ${i + 1}.';
+      final duration = item['duration'];
+      if (duration != null && (duration is! int || duration < 1 || duration > 9999)) {
+        return 'أدخل مدة صحيحة بين 1 و9999 في خيار الضمان ${i + 1}.';
+      }
+      final unit = item['unit'];
+      if (unit != null && !const ['day', 'month', 'year'].contains(unit)) {
+        return 'وحدة المدة غير صالحة في خيار الضمان ${i + 1}.';
+      }
+      final gk = item['guarantorKind'];
+      if (gk != null && !const ['manufacturer', 'agent', 'supplier', 'other'].contains(gk)) {
+        return 'صفة الضامن غير صالحة في خيار الضمان ${i + 1}.';
+      }
+      for (final field in const ['coverage', 'exclusions', 'guarantorName', 'claimProcedure', 'startTerms', 'replacementTerms']) {
+        final v = item[field];
+        final limit = field == 'guarantorName' ? 200 : 2000;
+        if (v != null && (v is! String || v.runes.length > limit)) {
+          return 'يتجاوز الحقل $field الحد المسموح ($limit حرفًا) في الخيار ${i + 1}.';
+        }
+      }
+    }
+    return null;
+  }
+
+  void addWarrantyOption() {
+    if (!_editable) return;
+    final list = List<Map<String, dynamic>>.from(warrantyOptions);
+    if (list.length >= 12) return;
+    list.add(<String, dynamic>{});
+    _content['warrantyOptions'] = list;
+    _error = null;
+    _notify();
+  }
+
+  void removeWarrantyOption(int index) {
+    if (!_editable) return;
+    final list = List<Map<String, dynamic>>.from(warrantyOptions);
+    if (index < 0 || index >= list.length) return;
+    list.removeAt(index);
+    _content['warrantyOptions'] = list;
+    _error = null;
+    _notify();
+  }
+
+  void setWarrantyField(int index, String key, Object? value) {
+    if (!_editable) return;
+    final list = List<Map<String, dynamic>>.from(warrantyOptions);
+    if (index < 0 || index >= list.length) return;
+    final item = Map<String, dynamic>.from(list[index]);
+    if (value == null || (value is String && value.trim().isEmpty)) {
+      item.remove(key);
+    } else {
+      item[key] = value is String ? value : value;
+    }
+    list[index] = item;
+    _content['warrantyOptions'] = list;
+    _error = null;
+    _notify();
   }
 
   bool get canSubmit =>

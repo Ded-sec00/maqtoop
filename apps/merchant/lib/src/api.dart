@@ -376,6 +376,13 @@ class MerchantApi {
     }
   }
 
+  Future<List<Map<String, dynamic>>> orders(String token) async {
+    final data = await _json('GET', ['v1', 'merchant', 'orders'], token: token);
+    return ((data['items'] as List?) ?? const [])
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
   PageData<T> _page<T>(
     Map<String, dynamic> data,
     T Function(Map<String, dynamic>) parse,

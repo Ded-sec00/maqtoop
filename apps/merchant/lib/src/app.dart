@@ -525,6 +525,65 @@ class _MerchantHomeState extends State<_MerchantHome> {
     await c.refresh();
   }
 
+  Future<void> _showMerchantOrders() async {
+    final session = c.session;
+    if (session == null || c.suspended) return;
+    try {
+      final orders = await c.api.orders(session.token);
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (ctx) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.sizeOf(ctx).height * .7,
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'طلبات العملاء والمستحقات',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Expanded(
+                  child: orders.isEmpty
+                      ? const Center(child: Text('لا توجد طلبات مخصصة لمتجرك بعد.'))
+                      : ListView.builder(
+                          itemCount: orders.length,
+                          itemBuilder: (_, i) {
+                            final o = orders[i];
+                            return ListTile(
+                              title: Text('طلب #${o['orderId']} · ${o['skuName']}'),
+                              subtitle: Text(
+                                '${o['branchName']} · المبلغ: ${o['price']} · المستحق: ${o['payable'] ?? 'عند التسليم'}'
+                                '${o['pickupCode'] != null ? ' · رمز الاستلام: ${o['pickupCode']}' : ''}',
+                              ),
+                              trailing: Text(
+                                o['delivered'] == true
+                                    ? 'مسلّم'
+                                    : o['pickedUp'] == true
+                                    ? 'مع المندوب'
+                                    : 'جاهز',
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    }
+  }
+
   Widget _branches() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -906,6 +965,12 @@ class _MerchantHomeState extends State<_MerchantHome> {
               ),
             ),
           ),
+        IconButton(
+          key: const Key('merchantOrders'),
+          tooltip: 'الطلبات والمستحقات',
+          onPressed: _editor != null || c.suspended ? null : _showMerchantOrders,
+          icon: const Icon(Icons.receipt_long),
+        ),
         IconButton(
           key: const Key('refresh'),
           tooltip: 'تحديث والتحقق من الصلاحيات',

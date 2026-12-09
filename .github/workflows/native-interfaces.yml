@@ -1,0 +1,68 @@
+name: Native interface coverage
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  wpf:
+    name: WPF ${{ matrix.role }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        role: [admin, merchant]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify local asset and channel coverage
+        run: python scripts/design/test_manifest.py
+      - name: Build WPF application
+        shell: pwsh
+        run: |
+          $project = if ('${{ matrix.role }}' -eq 'admin') { 'Maqtoop.Admin' } else { 'Maqtoop.Merchant' }
+          dotnet build "apps/desktop/${{ matrix.role }}/$project.csproj" --configuration Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "apps/desktop/${{ matrix.role }}/bin/Release/net10.0-windows/$project.exe" --exercise "$env:RUNNER_TEMP/native-captures"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "apps/desktop/${{ matrix.role }}/bin/Release/net10.0-windows/$project.exe" --capture "$env:RUNNER_TEMP/native-captures"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wpf-${{ matrix.role }}-interface-evidence
+          path: ${{ runner.temp }}/native-captures
+          retention-days: 14
+
+  mobile:
+    name: Phone interface widgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: flutter/flutter
+          ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          path: .ci-flutter
+          fetch-depth: 0
+          persist-credentials: false
+      - run: echo "$GITHUB_WORKSPACE/.ci-flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/customer
+      - run: flutter analyze
+        working-directory: apps/customer
+      - run: flutter test --no-pub
+        working-directory: apps/customer
+      - run: flutter pub get --enforce-lockfile
+        working-directory: apps/courier
+      - run: flutter analyze
+        working-directory: apps/courier

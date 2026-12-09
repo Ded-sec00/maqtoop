@@ -3,6 +3,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import pg from 'pg';
 import { createAuth, AuthError } from './auth.mjs';
 import { createCatalog } from './catalog.mjs';
+import { createDemoRoutes } from './demo-routes.mjs';
 
 const { Pool } = pg;
 const maximumBodyBytes = 32768;
@@ -59,19 +60,29 @@ function routeFor(method, pathname) {
 function validateBody(operation, body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalidInput();
   let fields = [];
-  if (operation === 'quote/create') fields = ['skuId','quantity','deliveryAddressId'];
-  if (operation === 'replacement/create') fields = ['replacementQuoteId'];
-  if (operation === 'handoff/create') fields = ['kind','proofToken'];
-  if (operation === 'provider/event') {
-    fields = body.type === 'payment'
-      ? ['type','eventId','attemptId','providerRef','amount','currency','paidAt']
-      : ['type','eventId','refundId','receiptRef','amount','currency'];
+  if (operation === 'quote/create') {
+    const allowed = ['skuId', 'quantity', 'deliveryAddressId', 'optionIndex', 'paymentMethod'];
+    if (Object.keys(body).some(key => !allowed.includes(key))) throw invalidInput();
+    if (['skuId', 'quantity', 'deliveryAddressId'].some(key => !Object.hasOwn(body, key))) throw invalidInput();
+    fields = ['skuId', 'quantity', 'deliveryAddressId'];
+  } else {
+    if (operation === 'replacement/create') fields = ['replacementQuoteId'];
+    if (operation === 'handoff/create') fields = ['kind', 'proofToken'];
+    if (operation === 'provider/event') {
+      fields = body.type === 'payment'
+        ? ['type', 'eventId', 'attemptId', 'providerRef', 'amount', 'currency', 'paidAt']
+        : ['type', 'eventId', 'refundId', 'receiptRef', 'amount', 'currency'];
+    }
+    if (Object.keys(body).length !== fields.length || Object.keys(body).some(key => !fields.includes(key))) throw invalidInput();
   }
-  if (Object.keys(body).length !== fields.length || Object.keys(body).some(key=>!fields.includes(key))) throw invalidInput();
-  for (const key of ['skuId','deliveryAddressId','replacementQuoteId']) {
-    if (fields.includes(key) && (typeof body[key] !== 'string' || !digits.test(body[key]) || BigInt(body[key])>9223372036854775807n)) throw invalidInput();
+  for (const key of ['skuId', 'deliveryAddressId', 'replacementQuoteId']) {
+    if (fields.includes(key) && (typeof body[key] !== 'string' || !digits.test(body[key]) || BigInt(body[key]) > 9223372036854775807n)) throw invalidInput();
   }
-  if (operation === 'quote/create' && body.quantity !== 1) throw invalidInput();
+  if (operation === 'quote/create') {
+    if (body.quantity !== 1) throw invalidInput();
+    if (Object.hasOwn(body, 'optionIndex') && (!Number.isInteger(body.optionIndex) || body.optionIndex < 0 || body.optionIndex > 11)) throw invalidInput();
+    if (Object.hasOwn(body, 'paymentMethod') && !['prepaid', 'cod'].includes(body.paymentMethod)) throw invalidInput();
+  }
   if (operation === 'handoff/create' && (!['pickup','delivered'].includes(body.kind) ||
       typeof body.proofToken !== 'string' || body.proofToken.length<1 || body.proofToken.length>1024)) throw invalidInput();
   if (operation === 'provider/event') {
@@ -108,6 +119,7 @@ function publicError(error) {
   if (error.code === 'P0001') {
     const codes = [
       [/stock|available offer/i,'OUT_OF_STOCK','الكمية غير متوفرة'],
+      [/DELIVERY_OUT_OF_RANGE/i,'DELIVERY_OUT_OF_RANGE','الموقع خارج نطاق التوصيل المعتمد في صنعاء'],
       [/expir|stale|price/i,'QUOTE_EXPIRED','انتهت صلاحية السعر'],
       [/idempot|fingerprint|request key/i,'IDEMPOTENCY_KEY_REUSED','استُخدم مفتاح الطلب ببيانات مختلفة'],
       [/allocated|replacement|decision|refund|reconciliation/i,'DECISION_ALREADY_COMMITTED','يوجد قرار سابق لهذه الدفعة'],
@@ -148,7 +160,9 @@ export function createApi(config) {
   };
   const handleAuth = createAuth({ gateway, actorPool, configuredLogins:Object.keys(config.actors) });
   const handleCatalog = config.catalog?.enabled
-    ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks}) : null;
+    ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks,demo:Boolean(config.catalog?.demo)}) : null;
+  const handleDemo = config.catalog?.enabled && config.catalog?.demo
+    ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors)}) : null;
   let timer;
   let worker;
   let closing = false;
@@ -161,6 +175,26 @@ export function createApi(config) {
     let transaction = false;
     try {
       const url = new URL(request.url,'http://localhost');
+      if (request.method === 'GET' && url.pathname === '/healthz') {
+        operation = 'health/live'; status = 200;
+        response.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-request-id':requestId});
+        response.end(JSON.stringify({status:'ok'}));
+        return;
+      }
+      if (request.method === 'GET' && url.pathname === '/readyz') {
+        operation = 'health/ready';
+        try {
+          await gateway.query('select 1');
+          status = 200;
+          response.writeHead(200,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-request-id':requestId});
+          response.end(JSON.stringify({ready:true}));
+        } catch {
+          status = 503;
+          response.writeHead(503,{'content-type':'application/json; charset=utf-8','cache-control':'no-store','x-request-id':requestId});
+          response.end(JSON.stringify({ready:false,code:'DB_UNAVAILABLE'}));
+        }
+        return;
+      }
       const authResult = await handleAuth(request,response,{requestId,readBody});
       if (authResult) {
         operation = authResult.operation;
@@ -169,6 +203,8 @@ export function createApi(config) {
       }
       const catalogResult = await handleCatalog?.(request,response,{requestId,readBody});
       if (catalogResult) {operation=catalogResult.operation;status=catalogResult.status;return;}
+      const demoResult = await handleDemo?.(request,response,{requestId,readBody});
+      if (demoResult) {operation=demoResult.operation;status=demoResult.status;return;}
       if (url.search) throw invalidInput();
       const route = routeFor(request.method,url.pathname);
       operation = route.operation;

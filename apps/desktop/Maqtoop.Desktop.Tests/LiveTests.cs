@@ -121,6 +121,57 @@ internal static class LiveTests
             using var native=new AdminViewModel(new SessionGuard(a.Api(),"admin"));await a.Login(native,"admin2");await native.OpenDraftAsync(await native.Guard.Api.GetDraftAsync(native.Guard.Current!.Token,"admin",a.Draft(7)));
             Render(new Maqtoop.Admin.MainWindow(native),"admin",nodes=> {var reason=nodes.OfType<TextBox>().Single(x=>AutomationProperties.GetAutomationId(x)=="AdminReason");reason.Text="Native preview reason";var button=nodes.OfType<Button>().Single(x=>AutomationProperties.GetAutomationId(x)=="AdminPreviewChanges");button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check(native.HasPreview&&native.PreviewReason=="Native preview reason"&&native.PendingDecision==null);});
         });
+        await Test("unified-admin-reference-ui-live-auth-and-rows", "http", async () => {
+            using var probe = new AdminInterfaceProbe(new Uri(a.S("apiUrl")));
+            probe.Window.ShowActivated = false;
+            probe.Window.Show();
+            probe.Window.UpdateLayout();
+            Check(probe.ScreenId == "A01");
+            probe.Navigate("A08");
+            Check(probe.ScreenId == "A01");
+            await EnterCredentials(probe.Window, a.Data["admin"]!, "حساب الموظف", () => probe.ScreenId == "A02");
+            Check(probe.ScreenId == "A02");
+            probe.Navigate("A08");
+            probe.Window.UpdateLayout();
+            Check(probe.ScreenId == "A08" && probe.TableRows > 0);
+            var bitmap = new RenderTargetBitmap(Math.Max(1, (int)probe.Window.ActualWidth), Math.Max(1, (int)probe.Window.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(probe.Window);
+            Check(bitmap.PixelWidth > 500 && bitmap.PixelHeight > 400);
+        });
+        await Test("unified-merchant-reference-ui-live-auth-and-rows", "http", async () => {
+            var m = new Fixture("MAQTOOP_MERCHANT_RUNTIME");
+            using var probe = new MerchantInterfaceProbe(new Uri(m.S("apiUrl")));
+            probe.Window.ShowActivated = false;
+            probe.Window.Show();
+            probe.Window.UpdateLayout();
+            Check(probe.ScreenId == "M16");
+            probe.Navigate("M20");
+            Check(probe.ScreenId == "M16");
+            await EnterCredentials(probe.Window, m.Data["merchant"]!, "اسم الحساب",
+                () => !Descendants(probe.Window).OfType<PasswordBox>().Any(p => p.IsVisible));
+            Check(probe.ScreenId == "M16");
+            probe.Navigate("M20");
+            probe.Window.UpdateLayout();
+            Check(probe.ScreenId == "M20" && probe.TableRows > 0);
+            var bitmap = new RenderTargetBitmap(Math.Max(1, (int)probe.Window.ActualWidth), Math.Max(1, (int)probe.Window.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(probe.Window);
+            Check(bitmap.PixelWidth > 500 && bitmap.PixelHeight > 400);
+        });
+    }
+    static async Task EnterCredentials(Window window, JsonNode actor, string loginField, Func<bool> accepted)
+    {
+        var controls = Descendants(window).ToArray();
+        var login = controls.OfType<TextBox>().Single(t => t.IsVisible && AutomationProperties.GetName(t) == loginField);
+        var password = controls.OfType<PasswordBox>().Single(p => p.IsVisible);
+        var button = controls.OfType<Button>().Single(b => b.IsVisible &&
+            ((b.Content as string) == "دخول" || AutomationProperties.GetName(b) == "دخول"));
+        Check(login.Text.Length == 0 && password.Password.Length == 0);
+        login.Text = actor["loginName"]!.GetValue<string>();
+        password.Password = actor["password"]!.GetValue<string>();
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!accepted()) await Task.Delay(50, deadline.Token);
+        Check(password.Password.Length == 0);
     }
     static void Render(Window window,string role,Action<DependencyObject[]> interact) {
         try {Step="show-window";window.ShowActivated=false;window.Show();window.UpdateLayout();var nodes=Descendants(window).ToArray();Step="native-controls";Check(window.FlowDirection==FlowDirection.RightToLeft&&nodes.OfType<TextBox>().Any()&&nodes.OfType<PasswordBox>().Any()&&nodes.OfType<Button>().Count()>=3);interact(nodes);window.UpdateLayout();Step="render-window";var bitmap=new RenderTargetBitmap(Math.Max(1,(int)window.ActualWidth),Math.Max(1,(int)window.ActualHeight),96,96,PixelFormats.Pbgra32);bitmap.Render(window);Check(bitmap.PixelWidth>500&&bitmap.PixelHeight>400);Step="save-screenshot";SaveScreenshot(bitmap,role);Evidence[role+"WpfRendered"]=true;}finally{window.Close();}

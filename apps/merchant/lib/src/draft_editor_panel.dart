@@ -114,6 +114,136 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
     return value.length > limit ? 'الحد الأقصى $limit حرف.' : null;
   }
 
+  Widget _buildWarrantySection() {
+    final opts = e.warrantyOptions;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xffe4e5e9)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'خيارات الضمان المهيكلة (حتى 12 خيارًا)',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('editor-warranty-add'),
+                onPressed: _editable && opts.length < 12 ? e.addWarrantyOption : null,
+                icon: const Icon(Icons.add),
+                label: const Text('إضافة خيار'),
+              ),
+            ],
+          ),
+          if (e.warrantyValidationError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                e.warrantyValidationError!,
+                style: const TextStyle(color: _red),
+              ),
+            ),
+          for (var i = 0; i < opts.length; i++) ...[
+            const Divider(height: 24),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'خيار الضمان ${i + 1}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton(
+                  key: Key('editor-warranty-remove-$i'),
+                  onPressed: _editable ? () => e.removeWarrantyOption(i) : null,
+                  child: const Text('حذف'),
+                ),
+              ],
+            ),
+            TextFormField(
+              key: Key('editor-warranty-duration-$i'),
+              initialValue: '${opts[i]['duration'] ?? ''}',
+              enabled: _editable,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'مدة الضمان (1..9999)',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (v) => e.setWarrantyField(i, 'duration', int.tryParse(v.trim())),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: Key('editor-warranty-unit-$i'),
+              initialValue: const ['day', 'month', 'year'].contains(opts[i]['unit'])
+                  ? opts[i]['unit'] as String
+                  : '',
+              decoration: const InputDecoration(
+                labelText: 'وحدة المدة',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: '', child: Text('غير محددة')),
+                DropdownMenuItem(value: 'day', child: Text('يوم')),
+                DropdownMenuItem(value: 'month', child: Text('شهر')),
+                DropdownMenuItem(value: 'year', child: Text('سنة')),
+              ],
+              onChanged: _editable ? (v) => e.setWarrantyField(i, 'unit', v) : null,
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: Key('editor-warranty-guarantor-kind-$i'),
+              initialValue: const ['manufacturer', 'agent', 'supplier', 'other'].contains(opts[i]['guarantorKind'])
+                  ? opts[i]['guarantorKind'] as String
+                  : '',
+              decoration: const InputDecoration(
+                labelText: 'صفة الضامن',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: '', child: Text('غير محددة')),
+                DropdownMenuItem(value: 'manufacturer', child: Text('الشركة المصنّعة')),
+                DropdownMenuItem(value: 'agent', child: Text('وكيل')),
+                DropdownMenuItem(value: 'supplier', child: Text('مورّد')),
+                DropdownMenuItem(value: 'other', child: Text('جهة أخرى')),
+              ],
+              onChanged: _editable ? (v) => e.setWarrantyField(i, 'guarantorKind', v) : null,
+            ),
+            const SizedBox(height: 10),
+            for (final pair in const [
+              ['guarantorName', 'اسم الجهة الضامنة الفعلي'],
+              ['coverage', 'ما يشمله الضمان'],
+              ['exclusions', 'الاستثناءات'],
+              ['claimProcedure', 'إجراءات المطالبة والأدلة عبر مقطوب'],
+              ['startTerms', 'شرط بدء المدة'],
+              ['replacementTerms', 'شروط الجهاز البديل'],
+            ]) ...[
+              TextFormField(
+                key: Key('editor-warranty-${pair[0]}-$i'),
+                initialValue: '${opts[i][pair[0]] ?? ''}',
+                enabled: _editable,
+                maxLines: pair[0] == 'guarantorName' ? 1 : 2,
+                decoration: InputDecoration(
+                  labelText: pair[1],
+                  border: const OutlineInputBorder(),
+                ),
+                onChanged: (v) => e.setWarrantyField(i, pair[0], v),
+              ),
+              const SizedBox(height: 10),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _field(String name) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: TextFormField(
@@ -358,6 +488,7 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
                         ),
                         _field('description'),
                         _field('proposedWarranty'),
+                        _buildWarrantySection(),
                         const Text(
                           'صور خاصة للمراجعة',
                           style: TextStyle(

@@ -1,0 +1,1060 @@
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Maqtoop.Desktop.Core;
+using Microsoft.Win32;
+
+namespace Maqtoop.Desktop;
+
+public sealed partial class InterfaceWindow
+{
+    static string ApiAddressPreference(string role) => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Maqtoop", role, "api-url.txt");
+
+    public static Uri StartupApiAddress(string role)
+    {
+        var preference = ApiAddressPreference(role);
+        var packaged = Path.Combine(AppContext.BaseDirectory, "api-url.txt");
+        var value = Environment.GetEnvironmentVariable("MAQTOOP_API_URL")
+            ?? (File.Exists(preference) ? File.ReadAllText(preference) : null)
+            ?? (File.Exists(packaged) ? File.ReadAllText(packaged) : null)
+            ?? "http://127.0.0.1:3000";
+        return new Uri(value.Trim(), UriKind.Absolute);
+    }
+
+    readonly bool liveMode;
+    CatalogApi? liveApi;
+    SessionGuard? liveGuard;
+    readonly ScrollViewer liveScrollViewer = new();
+    bool liveClosing;
+    Border? livePrivacyCover;
+#if !ADMIN
+    Border? liveMerchantLoginCover;
+    PasswordBox? liveMerchantPasswordBox;
+#endif
+
+#if ADMIN
+    readonly List<OptionItem> liveMerchants = new();
+    readonly List<OptionItem> liveMerchantBranches = new();
+    readonly List<Draft> liveAdminDrafts = new();
+    readonly List<AdminAccountItem> liveAccounts = new();
+    readonly List<AdminSkuItem> liveSkus = new();
+    readonly List<AdminOfferItem> liveOffers = new();
+    readonly List<JsonObject> liveAdminOrders = new();
+    readonly List<JsonObject> liveAdminCouriers = new();
+    readonly List<JsonObject> liveAdminMessages = new();
+    Draft? liveSelectedAdminDraft;
+    readonly List<BitmapSource> liveAdminImages = new();
+#else
+    readonly List<OptionItem> liveBranches = new();
+    readonly List<Draft> liveMerchantDrafts = new();
+    readonly List<JsonObject> liveMerchantOrders = new();
+    readonly List<JsonObject> liveMerchantPos = new();
+    readonly List<JsonObject> liveMerchantBatches = new();
+    OptionItem? liveSelectedBranch;
+    Draft? liveEditingDraft;
+    JsonObject liveDraftContent = new();
+    readonly Dictionary<string, BitmapSource> liveDraftImages = new();
+    WriteIntent? livePendingMerchantWrite;
+    string? liveMerchantConflictMessage;
+#endif
+
+    public InterfaceWindow(string role, Uri apiUri) : this(role, startLive: true, apiUri: apiUri)
+    {
+    }
+
+    InterfaceWindow(string role, bool startLive, Uri? apiUri)
+    {
+        this.role = role;
+        liveMode = startLive;
+        var manifest = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(assets, "screens.json")));
+        screens = manifest.RootElement.GetProperty("screens").EnumerateArray()
+            .Where(s => s.GetProperty("role").GetString() == role && s.GetProperty("platform").GetString() == "windows")
+            .Select(s => s.Clone()).ToList();
+        var fonts = manifest.RootElement.GetProperty("fonts").EnumerateArray().ToList();
+        var font = fonts.First(f => f.GetProperty("family").GetString() == "Maqtoob");
+        var fontFile = System.IO.Path.Combine(assets, font.GetProperty("path").GetString()!);
+        var fontDirectory = Directory.Exists(System.IO.Path.Combine(assets, "fonts"))
+            ? System.IO.Path.Combine(assets, "fonts")
+            : System.IO.Path.GetDirectoryName(fontFile)!;
+        var fontBase = new Uri(fontDirectory + System.IO.Path.DirectorySeparatorChar);
+        var exactFonts = Fonts.GetFontFamilies(fontBase).ToList();
+        if (!exactFonts.Any(f => f.FamilyNames.Values.Contains("Noto Sans Arabic")) ||
+            !exactFonts.Any(f => f.FamilyNames.Values.Contains("Noto Sans")))
+            throw new InvalidOperationException("Original reference fonts are missing; system-font substitution is not allowed.");
+        arabic = new FontFamily(fontBase, "./#Noto Sans Arabic, ./#Noto Sans");
+        FontFamily = arabic;
+        Resources.MergedDictionaries.Add(new ResourceDictionary
+        {
+            Source = new Uri($"/{GetType().Assembly.GetName().Name};component/Views/ReferenceTheme.xaml", UriKind.Relative)
+        });
+        Title = role == "admin" ? "مقطوب | الإدارة" : "مقطوب | التاجر";
+        Width = 1280; Height = 850; MinWidth = 860; MinHeight = 640;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        UseLayoutRounding = true;
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+        Background = ColorBrush("#f6f6f8");
+
+        var root = new DockPanel { FlowDirection = FlowDirection.LeftToRight };
+        referenceViewport.Children.Add(canvas);
+        canvas.RenderTransform = new TranslateTransform(0, -30);
+        var view = new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            StretchDirection = System.Windows.Controls.StretchDirection.Both,
+            Child = referenceViewport,
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        liveScrollViewer.Content = view;
+        liveScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        liveScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        root.Children.Add(liveScrollViewer);
+
+        if (liveMode)
+        {
+            var host = new Grid { FlowDirection = FlowDirection.LeftToRight };
+            host.Children.Add(root);
+            if (SynchronizationContext.Current == null)
+                SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher));
+            ConfigureLiveApi(apiUri ?? new Uri("http://127.0.0.1:3000"));
+            livePrivacyCover = BuildPrivacyCover();
+            host.Children.Add(livePrivacyCover);
+            if (role == "merchant")
+            {
+#if !ADMIN
+                liveMerchantLoginCover = BuildMerchantLoginCover();
+                host.Children.Add(liveMerchantLoginCover);
+#endif
+            }
+            HookLiveWindowLifecycle();
+            Content = host;
+            UpdateLivePrivacyCover();
+        }
+        else
+        {
+            Content = root;
+        }
+
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && history.Count > 0)
+            {
+                var prev = history.Pop();
+                if (!liveMode || CanLiveNavigate(prev)) Navigate(prev, false);
+                e.Handled = true;
+            }
+            if (e.Key == Key.F2)
+            {
+                if (!liveMode || liveGuard?.IsActive == true) OpenReferenceDirectory();
+                else ShowLiveMessage("تسجيل الدخول مطلوب", "سجّل الدخول بحسابك المخول قبل استعراض الشاشات.");
+                e.Handled = true;
+            }
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.P) { PrintDesktopPage(); e.Handled = true; }
+            if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.J) { ShowJournal(); e.Handled = true; }
+        };
+
+        if (screens.Count > 0)
+        {
+            var startId = liveMode ? (role == "admin" ? "A01" : "M16") : (role == "admin" ? "A02" : "M16");
+            Navigate(startId, false);
+        }
+    }
+
+    void ConfigureLiveApi(Uri apiUri)
+    {
+        liveGuard?.Dispose();
+        liveApi?.Dispose();
+        liveApi = new CatalogApi(apiUri);
+        liveGuard = new SessionGuard(liveApi, role);
+        liveGuard.Changed += (_, _) => Dispatcher.Invoke(() =>
+        {
+            UpdateLivePrivacyCover();
+            if (liveGuard?.IsActive != true) CloseSessionDialogs();
+            if (liveGuard?.Current == null && liveMode && current is not ("A01" or "M16"))
+            {
+                ClearLiveSessionData();
+                Navigate(role == "admin" ? "A01" : "M16", false);
+                if (!string.IsNullOrWhiteSpace(liveGuard?.Error))
+                    ShowLiveMessage("انتهت الجلسة", liveGuard!.Error!);
+            }
+        });
+    }
+
+    Border BuildPrivacyCover()
+    {
+        var panel = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Width = 420,
+            FlowDirection = FlowDirection.RightToLeft
+        };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "البيانات الخاصة محجوبة",
+            FontFamily = arabic,
+            FontSize = 20,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "تجري إعادة التحقق من الجلسة مع الخادم قبل إظهار البيانات.",
+            FontFamily = arabic,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ColorBrush("#626774"),
+            Margin = new Thickness(0, 0, 0, 14)
+        });
+        var resumeBtn = new Button { Content = "إعادة التحقق من الجلسة", Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 0, 8) };
+        resumeBtn.Click += async (_, _) =>
+        {
+            if (liveGuard != null) await liveGuard.ResumeAsync();
+            UpdateLivePrivacyCover();
+        };
+        var logoutBtn = new Button { Content = "تسجيل الخروج", Padding = new Thickness(14, 8, 14, 8) };
+        logoutBtn.Click += async (_, _) => await LiveLogoutAsync();
+        panel.Children.Add(resumeBtn);
+        panel.Children.Add(logoutBtn);
+        return new Border { Background = ColorBrush("#f6f6f8"), Visibility = Visibility.Collapsed, Child = panel };
+    }
+
+#if !ADMIN
+    Border BuildMerchantLoginCover()
+    {
+        var card = new Border
+        {
+            Background = Brushes.White,
+            BorderBrush = ColorBrush("#e2e4ea"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(28),
+            Width = 420,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            FlowDirection = FlowDirection.RightToLeft
+        };
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock
+        {
+            Text = "مقطوب | التاجر على ويندوز",
+            FontFamily = arabic,
+            FontSize = 22,
+            FontWeight = FontWeights.Bold,
+            Foreground = ColorBrush("#151923"),
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "سجّل الدخول بحساب التاجر المخول للوصول إلى منتجات الفرع والمسودات.",
+            FontFamily = arabic,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = ColorBrush("#626774"),
+            Margin = new Thickness(0, 0, 0, 18)
+        });
+        panel.Children.Add(new TextBlock { Text = "اسم الحساب", FontFamily = arabic, Margin = new Thickness(0, 0, 0, 4) });
+        var loginBox = new TextBox { FontFamily = arabic, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 12), FlowDirection = FlowDirection.LeftToRight };
+        System.Windows.Automation.AutomationProperties.SetName(loginBox, "اسم الحساب");
+        panel.Children.Add(loginBox);
+        panel.Children.Add(new TextBlock { Text = "كلمة المرور", FontFamily = arabic, Margin = new Thickness(0, 0, 0, 4) });
+        var pwBox = new PasswordBox { Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 12), FlowDirection = FlowDirection.LeftToRight };
+        System.Windows.Automation.AutomationProperties.SetName(pwBox, "كلمة المرور");
+        liveMerchantPasswordBox = pwBox;
+        panel.Children.Add(pwBox);
+        var errorText = new TextBlock { FontFamily = arabic, Foreground = ColorBrush("#ab142a"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+        panel.Children.Add(errorText);
+        var loginBtn = new Button
+        {
+            Content = "دخول",
+            FontFamily = arabic,
+            FontWeight = FontWeights.SemiBold,
+            Background = ColorBrush("#e60022"),
+            Foreground = Brushes.White,
+            Padding = new Thickness(16, 10, 16, 10),
+            Margin = new Thickness(0, 0, 0, 8)
+        };
+        var serverBtn = new Button
+        {
+            Content = "إعداد الاتصال بالخادم",
+            FontFamily = arabic,
+            Padding = new Thickness(14, 8, 14, 8)
+        };
+        loginBtn.Click += async (_, _) =>
+        {
+            if (liveGuard == null) return;
+            var user = loginBox.Text.Trim();
+            var pass = pwBox.Password;
+            pwBox.Clear();
+            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(pass))
+            {
+                errorText.Text = "أدخل اسم الحساب وكلمة المرور.";
+                return;
+            }
+            errorText.Text = "جاري التحقق...";
+            loginBtn.IsEnabled = false;
+            try
+            {
+                var ok = await liveGuard.LoginAsync(user, pass);
+                if (!ok)
+                {
+                    errorText.Text = liveGuard.Error ?? "تعذر تسجيل الدخول.";
+                    return;
+                }
+                errorText.Text = "";
+                await RefreshMerchantLiveAsync();
+                UpdateLivePrivacyCover();
+                Navigate("M16", false);
+            }
+            finally
+            {
+                loginBtn.IsEnabled = true;
+            }
+        };
+        serverBtn.Click += async (_, _) => await ShowLiveServerDialogAsync();
+        panel.Children.Add(loginBtn);
+        panel.Children.Add(serverBtn);
+        card.Child = panel;
+        return new Border { Background = ColorBrush("#f6f6f8"), Visibility = Visibility.Collapsed, Child = card };
+    }
+#endif
+
+    void UpdateLivePrivacyCover()
+    {
+        if (livePrivacyCover == null || liveGuard == null) return;
+#if !ADMIN
+        if (liveMerchantLoginCover != null)
+        {
+            liveMerchantLoginCover.Visibility = liveGuard.Current == null
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+#endif
+        livePrivacyCover.Visibility = liveGuard.Current != null && !liveGuard.IsActive
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    void HookLiveWindowLifecycle()
+    {
+        var application = Application.Current;
+        void OnAppDeactivated(object? sender, EventArgs e)
+        {
+            if (liveClosing) return;
+            ClearPasswordInputs();
+            if (liveGuard?.Current != null) liveGuard.Suspend();
+        }
+        async void OnAppActivated(object? sender, EventArgs e)
+        {
+            if (liveClosing || liveGuard == null) return;
+            if (liveGuard.IsSuspended) await liveGuard.ResumeAsync();
+            UpdateLivePrivacyCover();
+        }
+        application.Deactivated += OnAppDeactivated;
+        application.Activated += OnAppActivated;
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized)
+            {
+                ClearPasswordInputs();
+                liveGuard?.Suspend();
+            }
+        };
+        SystemEvents.SessionSwitch += OnLiveSessionSwitch;
+        Closed += (_, _) =>
+        {
+            liveClosing = true;
+            application.Deactivated -= OnAppDeactivated;
+            application.Activated -= OnAppActivated;
+            SystemEvents.SessionSwitch -= OnLiveSessionSwitch;
+            ClearPasswordInputs();
+            liveGuard?.Dispose();
+            liveApi?.Dispose();
+        };
+    }
+
+    void OnLiveSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionLogoff)
+        {
+            Dispatcher.Invoke(() =>
+            {
+                ClearPasswordInputs();
+                liveGuard?.Suspend();
+            });
+        }
+    }
+
+    void ClearPasswordInputs()
+    {
+        foreach (var pw in canvas.Children.OfType<PasswordBox>()) pw.Clear();
+#if !ADMIN
+        liveMerchantPasswordBox?.Clear();
+#endif
+    }
+
+    void ClearLiveSessionData()
+    {
+        history.Clear();
+        edits.Clear();
+        referenceTables.Clear();
+        selectedReferenceRow = null;
+#if ADMIN
+        liveMerchants.Clear();
+        liveMerchantBranches.Clear();
+        liveAdminDrafts.Clear();
+        liveAccounts.Clear();
+        liveSkus.Clear();
+        liveOffers.Clear();
+        liveAdminOrders.Clear();
+        liveAdminCouriers.Clear();
+        liveAdminMessages.Clear();
+        liveSelectedAdminDraft = null;
+        liveAdminImages.Clear();
+#else
+        liveBranches.Clear();
+        liveMerchantDrafts.Clear();
+        liveMerchantOrders.Clear();
+        liveMerchantPos.Clear();
+        liveMerchantBatches.Clear();
+        liveSelectedBranch = null;
+        liveEditingDraft = null;
+        liveDraftContent = new();
+        liveDraftImages.Clear();
+        merchantImage = null;
+        livePendingMerchantWrite = null;
+        liveMerchantConflictMessage = null;
+#endif
+    }
+
+    string LiveIdentityText(string value)
+    {
+        var session = liveGuard?.IsActive == true ? liveGuard.Current : null;
+        return value switch
+        {
+            "المقر الرئيسي · صنعاء" => "إدارة مقطوب",
+            "متصل بالخادم" => session == null ? "بانتظار تسجيل الدخول" : "جلسة نشطة",
+            "سلمى يحيى · العمليات" or "أحمد علي · مالك الحساب" => session?.LoginName ?? "",
+#if !ADMIN
+            "فرع حدة" => liveSelectedBranch?.Label ?? "لا يوجد فرع مخول",
+            "نظرة اليوم · فرع حدة" => liveSelectedBranch?.Label ?? "لا يوجد فرع مخول",
+#endif
+            _ => value
+        };
+    }
+
+    string? LiveScrubText(JsonElement node, string text, double[] box)
+    {
+        if (!liveMode) return text;
+        if (text is "operations@maqtoob.example" or "••••••••••") return null;
+        text = LiveIdentityText(text);
+        var liveDashboard = current == (role == "admin" ? "A02" : "M16");
+        if (liveDashboard && box[0] < 926)
+        {
+            if (box[1] >= 148 && box[1] < 175 && text.Any(char.IsDigit)) return "—";
+            if (box[1] >= 478 && (text.Contains("سجلًا") || text.Contains("حركات حديثة"))) return null;
+        }
+        if (box[0] < 926 && box[1] >= 120 && activeTables.Count == 0 && current is not ("A01" or "M01"))
+        {
+            if (text.Contains("مصباح محمول") || text.Contains("مصباح منزلي") || text.Contains("حقيبة يد سوداء") ||
+                text.Contains("MQ-20") || text.Contains("PAY-") || text.Contains("SKU-0") || text.Contains("INV-0"))
+            {
+#if ADMIN
+                if (current == "A09" && liveSelectedAdminDraft != null)
+                    return text.Replace("مصباح محمول يشحن عبر USB", liveSelectedAdminDraft.Title).Replace("مصباح منزلي", liveSelectedAdminDraft.Title);
+#else
+                if (current == "M37" && liveEditingDraft != null)
+                    return text.Replace("مصباح قابل للحمل", liveEditingDraft.Title).Replace("مصباح محمول يشحن عبر USB", liveEditingDraft.Title);
+#endif
+                return "—";
+            }
+            if (current is not ("A02" or "M16" or "A37") && text.Contains("ر.ي") && text.Any(char.IsDigit))
+            {
+#if !ADMIN
+                if (current == "M37" && liveDraftContent["supplyAmount"]?.ToString() is { Length: > 0 } sup)
+                    return $"{sup} ر.ي";
+#endif
+                return "—";
+            }
+        }
+        return text;
+    }
+
+#if ADMIN
+    static bool IsReviewPriceField(string label) => label is "سعر التاجر" or "سعر العرض للعميل";
+
+    static string CustomerPriceForReview(Draft? draft)
+    {
+        if (draft == null) return "—";
+        return draft.WarrantyApprovals.Count switch
+        {
+            0 => "بانتظار الاعتماد",
+            1 => $"{draft.WarrantyApprovals[0].SaleAmount} ر.ي",
+            _ => "بحسب خيار الضمان"
+        };
+    }
+#endif
+
+    void RenderLiveScreenOverlay()
+    {
+        if (!liveMode || liveGuard?.IsActive != true) return;
+        if (current is "A02" or "M16")
+        {
+            var grid = new System.Windows.Controls.Primitives.UniformGrid
+            {
+                Columns = 4,
+                Width = 900,
+                Height = 114,
+                FlowDirection = FlowDirection.RightToLeft
+            };
+#if ADMIN
+            var pending = liveAdminDrafts.Count(d => d.State == "pending_review");
+            var cards = new (string Title, string Value, string Hint)[]
+            {
+                ("التجار المسجلون", liveMerchants.Count.ToString(), $"الحسابات النشطة: {liveAccounts.Count(a => a.Active)}"),
+                ("مسودات بانتظار المراجعة", pending.ToString(), $"إجمالي المسودات: {liveAdminDrafts.Count}"),
+                ("الكتالوج المعتمد", liveSkus.Count.ToString(), $"العروض المسجلة: {liveOffers.Count}"),
+                ("الطلبات النشطة", liveAdminOrders.Count.ToString(), $"المندوبون: {liveAdminCouriers.Count}")
+            };
+#else
+            var pending = liveMerchantDrafts.Count(d => d.State == "pending_review");
+            var cards = new (string Title, string Value, string Hint)[]
+            {
+                ("الفرع المخول الحالي", liveSelectedBranch?.Label ?? "لا يوجد فرع", $"الفروع المخولة: {liveBranches.Count}"),
+                ("مسودات ومنتجات الفرع", liveMerchantDrafts.Count.ToString(), $"بانتظار المراجعة: {pending}"),
+                ("الطلبات والمستحقات", liveMerchantOrders.Count.ToString(), "متابعة التسليم والتوريد"),
+                ("حركات POS والمشتريات", (liveMerchantPos.Count + liveMerchantBatches.Count).ToString(), $"بيع: {liveMerchantPos.Count} · شراء: {liveMerchantBatches.Count}")
+            };
+#endif
+            foreach (var c in cards)
+            {
+                var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                stack.Children.Add(new TextBlock { Text = c.Title, FontFamily = arabic, FontSize = 11, Foreground = ColorBrush("#626774"), TextTrimming = TextTrimming.CharacterEllipsis });
+                stack.Children.Add(new TextBlock { Text = c.Value, FontFamily = arabic, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = ColorBrush("#151923"), Margin = new Thickness(0, 3, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis });
+                stack.Children.Add(new TextBlock { Text = c.Hint, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#137333"), TextTrimming = TextTrimming.CharacterEllipsis });
+                grid.Children.Add(new Border
+                {
+                    Background = Brushes.White,
+                    BorderBrush = ColorBrush("#e2e4ea"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Margin = new Thickness(6, 0, 6, 0),
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Child = stack
+                });
+            }
+            grid.Height = 96;
+            Canvas.SetLeft(grid, 20);
+            Canvas.SetTop(grid, 254);
+            canvas.Children.Add(grid);
+        }
+#if ADMIN
+        else if (current == "A09")
+        {
+            var reason = liveSelectedAdminDraft?.Reviews.LastOrDefault()?["reason"]?.ToString();
+            var bannerText = liveSelectedAdminDraft == null
+                ? "لا توجد مسودة محددة — افتح سجلًا من الكتالوج A08 للمراجعة."
+                : $"المراجعة الحية: {liveSelectedAdminDraft.Title} · {liveSelectedAdminDraft.Id[..Math.Min(8, liveSelectedAdminDraft.Id.Length)]} · {liveSelectedAdminDraft.State} · v{liveSelectedAdminDraft.Version}/r{liveSelectedAdminDraft.Revision}"
+                  + (string.IsNullOrWhiteSpace(reason) ? "" : $" · الملاحظة: {reason}");
+            var bar = new Border
+            {
+                Width = 360, MaxHeight = 36, Background = ColorBrush("#fff8f9"), BorderBrush = ColorBrush("#f3c7ce"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 4, 10, 4), FlowDirection = FlowDirection.RightToLeft,
+                Child = new TextBlock { Text = bannerText, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#151923"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }
+            };
+            Canvas.SetLeft(bar, 315);
+            Canvas.SetTop(bar, 76);
+            canvas.Children.Add(bar);
+        }
+#else
+        else if (current == "M37")
+        {
+            var reason = liveEditingDraft?.Reviews.LastOrDefault()?["reason"]?.ToString();
+            var bannerText = liveEditingDraft == null
+                ? $"مسودة جديدة · الفرع: {liveSelectedBranch?.Label ?? "غير محدد"}"
+                : $"المسودة الحية: {liveEditingDraft.Title} · {liveEditingDraft.Id[..Math.Min(8, liveEditingDraft.Id.Length)]} · {liveEditingDraft.State} · v{liveEditingDraft.Version}/r{liveEditingDraft.Revision}"
+                  + (string.IsNullOrWhiteSpace(reason) ? "" : $" · سبب الإدارة: {reason}");
+            var bar = new Border
+            {
+                Width = 440, MaxHeight = 42, Background = ColorBrush("#fff8f9"), BorderBrush = ColorBrush("#f3c7ce"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FlowDirection = FlowDirection.RightToLeft,
+                Child = new TextBlock { Text = bannerText, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#151923"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }
+            };
+            Canvas.SetLeft(bar, 20);
+            Canvas.SetTop(bar, 82);
+            canvas.Children.Add(bar);
+        }
+#endif
+    }
+
+    bool CanLiveNavigate(string targetId)
+    {
+        if (!liveMode) return true;
+        var loginId = role == "admin" ? "A01" : "M16";
+        if (targetId == loginId) return true;
+        return liveGuard?.IsActive == true;
+    }
+
+    async Task LiveLogoutAsync()
+    {
+        ClearPasswordInputs();
+        if (liveGuard != null) await liveGuard.LogoutAsync();
+        ClearLiveSessionData();
+        Navigate(role == "admin" ? "A01" : "M16", false);
+        UpdateLivePrivacyCover();
+    }
+
+    void ShowLiveMessage(string title, string body) =>
+        ShowReferencePrompt(this, title, body);
+
+    static string NormalizeDecimalInput(string raw)
+    {
+        var sb = new System.Text.StringBuilder(raw.Length);
+        foreach (var ch in raw.Trim())
+        {
+            if (ch is >= '٠' and <= '٩') sb.Append((char)('0' + ch - '٠'));
+            else if (ch is >= '۰' and <= '۹') sb.Append((char)('0' + ch - '۰'));
+            else if (ch == '٫') sb.Append('.');
+            else if (ch is '٬' or ',' or ' ') continue;
+            else sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    static bool TryParsePositiveAmount(string raw, out string normalized)
+    {
+        normalized = NormalizeDecimalInput(raw);
+        return normalized.Length <= 27
+            && System.Text.RegularExpressions.Regex.IsMatch(normalized, @"^(0|[1-9][0-9]{0,17})(\.[0-9]{1,8})?$")
+            && normalized.Any(c => c is >= '1' and <= '9');
+    }
+
+    async Task ShowLiveServerDialogAsync()
+    {
+        if (liveApi == null) return;
+        var ready = await liveApi.ReadyAsync();
+        var body = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
+        body.Children.Add(new TextBlock
+        {
+            Text = $"الحالة الحالية للخادم: {(ready ? "متصل وجاهز (PostgreSQL + API)" : "غير متاح أو يتعذر الوصول")}",
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ColorBrush(ready ? "#137333" : "#ab142a"),
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+        body.Children.Add(new TextBlock { Text = "عنوان الخادم (HTTPS أو خادم محلي للتجربة):" });
+        var urlBox = new TextBox { Text = liveApi.BaseUri.ToString(), FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 6, 0, 12), Padding = new Thickness(8, 6, 8, 6) };
+        body.Children.Add(urlBox);
+        var statusText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ColorBrush("#ab142a"), Margin = new Thickness(0, 0, 0, 10) };
+        body.Children.Add(statusText);
+        var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        var testBtn = new Button { Content = "فحص الاتصال", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var saveBtn = new Button { Content = "حفظ وتطبيق", Padding = new Thickness(14, 6, 14, 6), Background = ColorBrush("#e60022"), Foreground = Brushes.White };
+        buttons.Children.Add(testBtn); buttons.Children.Add(saveBtn);
+        body.Children.Add(buttons);
+        var dialog = new Window
+        {
+            Owner = this,
+            Title = "إعداد الاتصال بالخادم",
+            Content = body,
+            Width = 460,
+            SizeToContent = SizeToContent.Height,
+            FontFamily = arabic,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        testBtn.Click += async (_, _) =>
+        {
+            if (!Uri.TryCreate(urlBox.Text.Trim(), UriKind.Absolute, out var u)) { statusText.Text = "أدخل عنوانًا صحيحًا."; return; }
+            try
+            {
+                using var probe = new CatalogApi(u);
+                var ok = await probe.ReadyAsync();
+                statusText.Foreground = ColorBrush(ok ? "#137333" : "#ab142a");
+                statusText.Text = ok ? "نجح الاتصال وفحص جاهزية القاعدة (200)." : "تعذر الوصول إلى نقطة الجاهزية /readyz.";
+            }
+            catch (Exception ex) { statusText.Foreground = ColorBrush("#ab142a"); statusText.Text = ex.Message; }
+        };
+        saveBtn.Click += (_, _) =>
+        {
+            if (liveGuard?.Current != null) { statusText.Text = "سجل الخروج قبل تغيير عنوان الخادم."; return; }
+            if (!Uri.TryCreate(urlBox.Text.Trim(), UriKind.Absolute, out var u)) { statusText.Text = "أدخل عنوان HTTPS صالحًا أو خادمًا محليًا."; return; }
+            try
+            {
+                using var validation = new CatalogApi(u);
+                var addressFile = ApiAddressPreference(role);
+                Directory.CreateDirectory(Path.GetDirectoryName(addressFile)!);
+                File.WriteAllText(addressFile + ".tmp", u.AbsoluteUri);
+                File.Move(addressFile + ".tmp", addressFile, overwrite: true);
+                ConfigureLiveApi(u);
+                dialog.Close();
+            }
+            catch (Exception ex) { statusText.Text = ex.Message; }
+        };
+        ShowReferenceDialog(dialog);
+    }
+
+    async void PerformLiveLogin()
+    {
+        if (liveGuard == null) return;
+        var loginBox = canvas.Children.OfType<TextBox>().FirstOrDefault(t =>
+            System.Windows.Automation.AutomationProperties.GetName(t) is "حساب الموظف" or "رقم الهاتف");
+        var pwBox = canvas.Children.OfType<PasswordBox>().FirstOrDefault();
+        var loginName = loginBox?.Text.Trim() ?? "";
+        var password = pwBox?.Password ?? "";
+        pwBox?.Clear();
+        if (string.IsNullOrWhiteSpace(loginName) || string.IsNullOrEmpty(password))
+        {
+            ShowLiveMessage("دخول مقطوب", "أدخل اسم الدخول وكلمة المرور.");
+            return;
+        }
+        var ok = await liveGuard.LoginAsync(loginName, password);
+        if (!ok)
+        {
+            ShowLiveMessage("تعذر تسجيل الدخول", liveGuard.Error ?? "تحقق من بيانات الحساب وعنوان الخادم.");
+            return;
+        }
+#if ADMIN
+        await RefreshAdminLiveAsync();
+        UpdateLivePrivacyCover();
+        Navigate("A02", false);
+#else
+        await RefreshMerchantLiveAsync();
+        UpdateLivePrivacyCover();
+        Navigate("M16", false);
+#endif
+    }
+
+    void ApplyLiveTableOverride(JsonElement screen)
+    {
+        if (!liveMode || activeTables.Count == 0) return;
+        var id = Text(screen, "id");
+#if ADMIN
+        if (id == "A11")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var m in liveMerchants)
+            {
+                var acc = liveAccounts.FirstOrDefault(a => a.MerchantId == m.Id);
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [acc?.DisplayName ?? m.Label, m.Label, "—", acc?.LoginName ?? "—",
+                        acc == null ? "—" : acc.Active ? "نشط" : "معطّل", "عرض"],
+                    Actions = [new ReferenceRowAction(9001, "فتح", new ReferenceRow(), null) { VisibleLabel = "فتح" }]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "A08")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var d in liveAdminDrafts)
+            {
+                var stateLbl = d.State switch
+                {
+                    "pending_review" => "بانتظار المراجعة",
+                    "changes_requested" => "مطلوب تعديل",
+                    "rejected" => "مرفوضة",
+                    "withdrawn" => "مسحوبة",
+                    _ => "مسودة"
+                };
+                if (d.Published) stateLbl += " · مفعّل للديمو";
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [d.Title, d.MerchantName ?? d.MerchantId ?? "—", d.Content["supplyAmount"]?.ToString() ?? "—", stateLbl,
+                        $"الفرع {d.BranchId} · v{d.Version}", d.Published ? "منشور" : "غير منشور"]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "A03")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var o in liveAdminOrders)
+            {
+                var st = o["delivered"]?.GetValue<bool>() == true ? "مسلّم"
+                    : o["pickedUp"]?.GetValue<bool>() == true ? "مع المندوب" : "بانتظار الاستلام";
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [
+                        o["orderId"]?.ToString() ?? "—",
+                        o["skuName"]?.ToString() ?? "—",
+                        o["merchantName"]?.ToString() ?? "—",
+                        o["price"]?.ToString() ?? "—",
+                        o["courierLogin"]?.ToString() ?? "غير مسند",
+                        $"{st}{(o["pickupCode"] != null ? $" · {o["pickupCode"]}" : "")}"
+                    ]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "A46")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var acc in liveAccounts)
+            {
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [acc.DisplayName == "" ? acc.LoginName : acc.DisplayName, acc.Role, acc.LoginName, acc.MerchantId ?? "—", acc.Active ? "نشط" : "معطل"]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id is "A06" or "A07")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var off in liveOffers)
+            {
+                var skuName = liveSkus.FirstOrDefault(s => s.SkuId == off.SkuId)?.Name ?? off.SkuId;
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = Enumerable.Range(0, t.Columns.Length).Select(ci => ci switch
+                    {
+                        0 => skuName,
+                        1 => off.MerchantName,
+                        2 => off.SupplyAmount,
+                        3 => off.OnHand.ToString(),
+                        4 => off.Eligible ? "مؤهل" : "موقوف",
+                        _ => off.OfferId[..Math.Min(8, off.OfferId.Length)]
+                    }).ToList()
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "A48")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var msg in liveAdminMessages)
+            {
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = Enumerable.Range(0, t.Columns.Length).Select(ci => ci switch
+                    {
+                        0 => msg["sender"]?.ToString() ?? "—",
+                        1 => msg["body"]?.ToString() ?? "—",
+                        2 => msg["createdAt"]?.ToString() ?? "—",
+                        _ => "مقروء"
+                    }).ToList()
+                });
+            }
+            ApplyDesktopFilters();
+        }
+#else
+        if (id == "M20")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var d in liveMerchantDrafts)
+            {
+                var supply = d.Content["supplyAmount"]?.ToString() ?? "—";
+                var qty = d.Content["initialQuantity"]?.ToString() ?? "—";
+                var stateLbl = d.State switch
+                {
+                    "pending_review" => "قيد المراجعة",
+                    "changes_requested" => "مطلوب تعديل",
+                    "rejected" => "مرفوضة",
+                    "withdrawn" => "مسحوبة",
+                    _ => "مسودة"
+                };
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [d.Title, d.Id[..8], qty, supply, stateLbl, $"v{d.Version} / r{d.Revision}"]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "M31")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var o in liveMerchantOrders)
+            {
+                var st = o["delivered"]?.GetValue<bool>() == true ? "مسلّم"
+                    : o["pickedUp"]?.GetValue<bool>() == true ? "مع المندوب" : "جاهز للاستلام";
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [
+                        o["orderId"]?.ToString() ?? "—",
+                        o["skuName"]?.ToString() ?? "—",
+                        o["price"]?.ToString() ?? "—",
+                        o["payable"]?.ToString() ?? "عند التسليم",
+                        o["pickupCode"]?.ToString() ?? "—",
+                        st
+                    ]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "M17")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var p in liveMerchantPos)
+            {
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [p["title"]?.ToString() ?? "—", p["quantity"]?.ToString() ?? "—", p["unitAmount"]?.ToString() ?? "—", p["branchId"]?.ToString() ?? "—"]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id == "M26")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var b in liveMerchantBatches)
+            {
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = [b["supplierName"]?.ToString() ?? "—", b["invoiceRef"]?.ToString() ?? "—", b["quantity"]?.ToString() ?? "—", b["unitCost"]?.ToString() ?? "—"]
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id is "M18" or "M22")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var b in liveMerchantBatches)
+            {
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = Enumerable.Range(0, t.Columns.Length).Select(ci => ci switch
+                    {
+                        0 => b["supplierName"]?.ToString() ?? "دفعة توريد",
+                        1 => b["invoiceRef"]?.ToString() ?? "—",
+                        2 => b["quantity"]?.ToString() ?? "—",
+                        3 => b["unitCost"]?.ToString() ?? "—",
+                        _ => liveSelectedBranch?.Label ?? "—"
+                    }).ToList()
+                });
+            }
+            ApplyDesktopFilters();
+        }
+        else if (id is "M24" or "M39")
+        {
+            var t = activeTables[0];
+            t.All.Clear();
+            foreach (var o in liveMerchantOrders)
+            {
+                t.All.Add(new ReferenceRow
+                {
+                    Cells = Enumerable.Range(0, t.Columns.Length).Select(ci => ci switch
+                    {
+                        0 => o["orderId"]?.ToString() ?? "—",
+                        1 => o["skuName"]?.ToString() ?? "—",
+                        2 => o["payable"]?.ToString() ?? "0",
+                        3 => o["delivered"]?.GetValue<bool>() == true ? "مستحق" : "قيد التنفيذ",
+                        _ => "—"
+                    }).ToList()
+                });
+            }
+            ApplyDesktopFilters();
+        }
+#endif
+    }
+
+    bool HandleLiveAction(JsonElement node)
+    {
+        if (!liveMode) return false;
+        var label = Text(node, "label");
+        if (label == "الحساب")
+        {
+            var loggedIn = liveGuard?.Current != null;
+            if (!loggedIn) { _ = ShowLiveServerDialogAsync(); return true; }
+            var confirm = ShowReferencePrompt(this, "الحساب",
+                $"الحساب الحالي: {liveGuard!.Current!.LoginName} ({liveGuard.Current.Role})\n\nهل تريد تسجيل الخروج؟",
+                "تسجيل الخروج");
+            if (confirm) _ = LiveLogoutAsync();
+            return true;
+        }
+        if (current is "A01" or "M01")
+        {
+            if (label == "دخول") { PerformLiveLogin(); return true; }
+            if (label is "تحقق من الاتصال" or "استعادة الوصول" or "مشكلة في الوصول" or "خيارات")
+            {
+                _ = ShowLiveServerDialogAsync();
+                return true;
+            }
+            ShowLiveMessage("تسجيل الدخول", "سجّل الدخول أولًا للمتابعة.");
+            return true;
+        }
+        var target = Text(node, "target");
+        if (target != "" && !CanLiveNavigate(target))
+        {
+            ShowLiveMessage("تسجيل الدخول مطلوب", "سجّل الدخول بحسابك المخول.");
+            return true;
+        }
+#if ADMIN
+        return HandleLiveAdminAction(node, label);
+#else
+        return HandleLiveMerchantAction(node, label);
+#endif
+    }
+
+    internal string LiveScreenId => current;
+    internal int LiveTableRows => activeTables.Count > 0 ? activeTables[0].All.Count : 0;
+    internal double LiveScrollOffset => liveScrollViewer.VerticalOffset;
+    internal void SetLiveScrollOffset(double offset) => liveScrollViewer.ScrollToVerticalOffset(offset);
+    internal string? LiveToken => liveGuard?.Current?.Token;
+    internal void LiveNavigate(string screenId) => Navigate(screenId, false);
+    internal async Task LiveRefreshForTestAsync()
+    {
+#if ADMIN
+        await RefreshAdminLiveAsync();
+#else
+        await RefreshMerchantLiveAsync();
+#endif
+    }
+    internal async Task LiveOpenDraftForTestAsync(string draftId)
+    {
+        if (liveGuard == null || liveApi == null) return;
+        var stamp = liveGuard.Capture();
+        if (stamp == null) return;
+#if ADMIN
+        var fresh = await liveApi.GetDraftAsync(stamp.Session.Token, "admin", draftId);
+        liveSelectedAdminDraft = fresh;
+        liveAdminImages.Clear();
+        foreach (var assetId in fresh.MediaIds)
+            liveAdminImages.Add(Maqtoop.Desktop.UI.ImageUtil.FromBytes(await liveApi.GetImageAsync(stamp.Session.Token, "admin", assetId)));
+        await RefreshAdminLiveAsync();
+        liveSelectedAdminDraft = fresh;
+        Navigate("A09", true);
+#else
+        await OpenMerchantDraftLiveAsync(draftId);
+#endif
+    }
+#if ADMIN
+    internal Draft? LiveSelectedAdminDraftForTest => liveSelectedAdminDraft;
+    internal int LiveAdminImageCount => liveAdminImages.Count;
+#else
+    internal Draft? LiveEditingMerchantDraftForTest => liveEditingDraft;
+    internal int LiveMerchantBranchCount => liveBranches.Count;
+    internal int LiveMerchantImageCount => liveDraftImages.Count + (merchantImage != null ? 1 : 0);
+#endif
+    internal async Task<bool> LiveLoginForTestAsync(string login, string password)
+    {
+        if (liveGuard == null) return false;
+        var ok = await liveGuard.LoginAsync(login, password);
+        if (!ok) return false;
+#if ADMIN
+        await RefreshAdminLiveAsync();
+        UpdateLivePrivacyCover();
+        Navigate("A02", false);
+#else
+        await RefreshMerchantLiveAsync();
+        UpdateLivePrivacyCover();
+        Navigate("M16", false);
+#endif
+        return true;
+    }
+}

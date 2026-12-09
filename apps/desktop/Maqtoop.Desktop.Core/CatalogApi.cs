@@ -103,7 +103,12 @@ public sealed class CatalogApi : ICatalogApi
     {
         WarrantyApprovals = admin && d["warrantyApprovals"] is JsonArray approvals
             ? approvals.Select(item => { var a = item!.AsObject(); return new WarrantyApproval(a["optionIndex"]!.GetValue<int>(), Str(a,"saleAmount"), Str(a,"agreementRef")); }).ToArray()
-            : []
+            : [],
+        WarrantyCommitments = admin && d["warrantyCommitments"] is JsonArray commitments
+            ? commitments.Select(item => { var c = item!.AsObject(); return new WarrantyCommitment(c["optionIndex"]!.GetValue<int>(), Str(c,"offerId"), Str(c,"merchantId"), Str(c,"agreementRef")); }).ToArray()
+            : [],
+        ProductSkuId = admin ? d["productSkuId"]?.GetValue<string>() : null,
+        Published = admin && (d["published"]?.GetValue<bool>() ?? false)
     };
     private static RevisionRecord RevisionFrom(JsonObject d) => new(d["revision"]!.GetValue<int>(), DateTimeOffset.Parse(Str(d,"createdAt")), d["review"]?.AsObject(), d["content"]?.AsObject());
     private static Page<T> PageFrom<T>(JsonObject d, Func<JsonObject,T> parse) => new(d["items"]!.AsArray().Select(x=>parse(x!.AsObject())).ToArray(), d["hasMore"]!.GetValue<bool>(), d["nextCursor"]?.GetValue<string>());
@@ -128,5 +133,21 @@ public sealed class CatalogApi : ICatalogApi
     public Task<JsonObject> CompareAsync(string token,string role,string id,int from,int to) => Json("GET",Route(role,"submissions",id,"compare"),token,new(){["from"]=from.ToString(System.Globalization.CultureInfo.InvariantCulture),["to"]=to.ToString(System.Globalization.CultureInfo.InvariantCulture)});
     public async Task<Draft> SendDraftAsync(string token,WriteIntent intent) => Parse(await Json(intent.Method,intent.Segments,token,intent:intent),d=>DraftFrom(d,intent.Segments is [_, "admin", ..]));
     public async Task<string> UploadImageAsync(string token,UploadIntent intent) => Parse(await Json("POST",Route("merchant","media"),token,upload:intent),d=>Str(d,"assetId"));
+    public async Task<JsonObject> SendJsonAsync(string token,WriteIntent intent) => await Json(intent.Method,intent.Segments,token,intent:intent);
+    public async Task<JsonObject> GetJsonAsync(string token,string[] segments) => await Json("GET",segments,token);
+    public async Task<JsonArray> GetJsonArrayAsync(string token,string[] segments)
+    {
+        var bytes = await Request("GET", segments, token);
+        try { return JsonNode.Parse(bytes)!.AsArray(); } catch { throw InvalidResponse(); }
+    }
+    public async Task<bool> ReadyAsync()
+    {
+        try
+        {
+            var data = await Json("GET", ["readyz"]);
+            return data["ready"]?.GetValue<bool>() ?? false;
+        }
+        catch { return false; }
+    }
     public void Dispose() => client.Dispose();
 }

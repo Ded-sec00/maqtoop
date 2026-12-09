@@ -149,6 +149,8 @@ try {
     report.results.push({ name:test.name, passed, evidence });
     console.log((passed ? 'PASS ' : 'FAIL ') + test.name);
     if (!passed) throw new Error(result.error ? result.error.message+(result.stderr?'\n'+result.stderr:'') : result.stderr || 'Missing test evidence');
+    // Each database belongs to this ephemeral cluster and is used by one case.
+    await postgres.dropDatabase(database);
   }
 } catch(error) {
   report.error = error.message;

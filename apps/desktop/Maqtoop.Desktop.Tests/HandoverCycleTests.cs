@@ -1,0 +1,457 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Maqtoop.Admin;
+using Maqtoop.Desktop.Core;
+using Maqtoop.Merchant;
+using static Maqtoop.Desktop.Tests.Program;
+
+namespace Maqtoop.Desktop.Tests;
+
+internal static class HandoverCycleTests
+{
+    static JsonObject Config()
+    {
+        var path = Environment.GetEnvironmentVariable("MAQTOOP_HANDOVER_CONFIG")
+            ?? throw new InvalidOperationException("Missing MAQTOOP_HANDOVER_CONFIG");
+        return JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+    }
+
+    static string S(JsonObject cfg, string key) => cfg[key]!.GetValue<string>();
+
+    static void CaptureDpis(Window window, string captureDir, string baseName, params int[] dpis)
+    {
+        window.UpdateLayout();
+        var w = Math.Max(1.0, window.ActualWidth);
+        var h = Math.Max(1.0, window.ActualHeight);
+        foreach (var dpi in dpis)
+        {
+            var scale = dpi / 96.0;
+            var pw = Math.Max(1, (int)Math.Round(w * scale));
+            var ph = Math.Max(1, (int)Math.Round(h * scale));
+            var bmp = new RenderTargetBitmap(pw, ph, dpi, dpi, PixelFormats.Pbgra32);
+            bmp.Render(window);
+            var file = Path.Combine(captureDir, $"{baseName}-{dpi}.png");
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(bmp));
+            using var fs = File.Create(file);
+            enc.Save(fs);
+        }
+    }
+
+    static IEnumerable<DependencyObject> Descendants(DependencyObject node)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
+        {
+            var c = VisualTreeHelper.GetChild(node, i);
+            yield return c;
+            foreach (var d in Descendants(c)) yield return d;
+        }
+    }
+
+    static async Task UiLogin(Window window, string loginField, string loginName, string password, Func<bool> done)
+    {
+        var nodes = Descendants(window).ToArray();
+        var login = nodes.OfType<TextBox>().Single(t => t.IsVisible && AutomationProperties.GetName(t) == loginField);
+        var pw = nodes.OfType<PasswordBox>().Single(p => p.IsVisible);
+        var btn = nodes.OfType<Button>().Single(b => b.IsVisible && ((b.Content as string) == "دخول" || AutomationProperties.GetName(b) == "دخول"));
+        login.Text = loginName;
+        pw.Password = password;
+        btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        while (!done()) await Task.Delay(50, cts.Token);
+    }
+
+    static string Sha256Hex(byte[] data) =>
+        Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+
+    static T Named<T>(Window window, string label) where T : FrameworkElement =>
+        Descendants(window).OfType<T>().Single(control => control.IsVisible &&
+            AutomationProperties.GetName(control) == label);
+
+    static void Click(Window window, string label)
+    {
+        var button = Descendants(window).OfType<Button>().Single(b => b.IsVisible &&
+            ((b.Content as string) == label || AutomationProperties.GetName(b) == label));
+        Check(button.IsEnabled);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    static async Task WaitFor(Func<bool> condition)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (!condition()) await Task.Delay(40, timeout.Token);
+    }
+
+    static async Task<Window> WaitForDialog(Window owner, string title)
+    {
+        Window? dialog = null;
+        await WaitFor(() => (dialog = owner.OwnedWindows.OfType<Window>()
+            .FirstOrDefault(w => w.IsVisible && w.Title == title)) != null);
+        return dialog!;
+    }
+
+    static async Task MerchantAction(Window window, string button, string success)
+    {
+        Click(window, button);
+        var notice = await WaitForDialog(window, success);
+        Click(notice, "حسنًا");
+        await WaitFor(() => !notice.IsVisible);
+    }
+
+    static async Task ReviewAction(Window owner, string button, string confirmation, string status, Action<Window> fill)
+    {
+        var open = owner.Dispatcher.InvokeAsync(() => Click(owner, "اعتماد ونشر"));
+        Window? review = null;
+        Window? prompt = null;
+        try
+        {
+            review = await WaitForDialog(owner, "مراجعة الصنف وخيارات الضمان والالتزام");
+            fill(review);
+            var request = review.Dispatcher.InvokeAsync(() => Click(review, button));
+            prompt = await WaitForDialog(review, confirmation);
+            Click(prompt, "تأكيد");
+            await request.Task;
+            await WaitFor(() => Descendants(review).OfType<TextBlock>().Any(t => t.Text == status));
+        }
+        finally
+        {
+            if (prompt?.IsVisible == true) prompt.Close();
+            if (review?.IsVisible == true) review.Close();
+            await open.Task;
+        }
+    }
+
+    static void AssertReviewPrices(Window window, string customerPrice)
+    {
+        Check(Named<TextBlock>(window, "سعر التاجر").Text == "54000.25 ر.ي");
+        Check(Named<TextBlock>(window, "سعر العرض للعميل").Text == customerPrice);
+    }
+
+    internal static async Task RunPhase1()
+    {
+        var cfg = Config();
+        var apiUri = new Uri(S(cfg, "apiUrl"));
+        var captureDir = S(cfg, "captureDir");
+        Directory.CreateDirectory(captureDir);
+
+        using var api = new CatalogApi(apiUri);
+        using var adminProbe = new AdminInterfaceProbe(apiUri);
+        adminProbe.Window.ShowActivated = false;
+        adminProbe.Window.Show();
+        adminProbe.Window.UpdateLayout();
+
+        await Test("handover-empty-admin-login-and-zero-leaks", "http", async () =>
+        {
+            Check(adminProbe.ScreenId == "A01");
+            var loginTexts = Descendants(adminProbe.Window).OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Check(!loginTexts.Any(t => t.Contains("operations@maqtoob")));
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a01-login", 96, 120, 144);
+
+            await UiLogin(adminProbe.Window, "حساب الموظف", S(cfg, "adminLogin"), S(cfg, "adminPassword"), () => adminProbe.ScreenId == "A02");
+            adminProbe.Window.UpdateLayout();
+            var dashTexts = Descendants(adminProbe.Window).OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Check(!dashTexts.Any(t => t.Contains("هشام") || t.Contains("PAY-8407") || t.Contains("مصباح محمول")));
+            Check(dashTexts.Count(t => t == "0") >= 4);
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a02-empty", 96, 120, 144);
+
+            adminProbe.Navigate("A15");
+            adminProbe.Window.UpdateLayout();
+            Check(adminProbe.TableRows == 0);
+            var emptyBanner = Descendants(adminProbe.Window).OfType<TextBlock>().Any(t => t.IsVisible && t.Text.Contains("لا توجد بيانات مسجلة بعد"));
+            Check(emptyBanner);
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a15-empty", 96);
+        });
+
+        string merchantId = "", branchId = "", merchantLogin = S(cfg, "merchantLogin"), merchantPass = S(cfg, "merchantPassword");
+        string otherLogin = S(cfg, "otherLogin"), otherPass = S(cfg, "otherPassword");
+        string draftId = "", assetId = "", imgSha = "", skuId = "", offerId = "";
+
+        await Test("handover-admin-creates-merchant-branch-account", "http", async () =>
+        {
+            var token = adminProbe.Token ?? throw new InvalidOperationException();
+            var m = await api.SendJsonAsync(token, CatalogIntents.CreateMerchant("شركة المراجعة الحديثة"));
+            merchantId = m["merchantId"]!.GetValue<string>();
+            var br = await api.SendJsonAsync(token, CatalogIntents.CreateBranch(merchantId, "فرع حدة الرئيسي"));
+            branchId = br["branchId"]!.GetValue<string>();
+            var id = await api.SendJsonAsync(token, CatalogIntents.CreateIdentity("merchant", "أحمد المورد", merchantId));
+            var acc = await api.SendJsonAsync(token, CatalogIntents.CreateAccount(id["identityId"]!.GetValue<string>(), merchantLogin, merchantPass));
+            await api.SendJsonAsync(token, CatalogIntents.GrantBranch(acc["id"]!.GetValue<string>(), branchId, 0, "تفويض بداية التشغيل"));
+
+            var om = await api.SendJsonAsync(token, CatalogIntents.CreateMerchant("متجر معزول آخر"));
+            var omId = om["merchantId"]!.GetValue<string>();
+            var obr = await api.SendJsonAsync(token, CatalogIntents.CreateBranch(omId, "فرع معزول"));
+            var oid = await api.SendJsonAsync(token, CatalogIntents.CreateIdentity("merchant", "مورد آخر", omId));
+            var oacc = await api.SendJsonAsync(token, CatalogIntents.CreateAccount(oid["identityId"]!.GetValue<string>(), otherLogin, otherPass));
+            await api.SendJsonAsync(token, CatalogIntents.GrantBranch(oacc["id"]!.GetValue<string>(), obr["branchId"]!.GetValue<string>(), 0, "تفويض معزول"));
+
+            await adminProbe.RefreshAsync();
+            adminProbe.Navigate("A11");
+            adminProbe.Window.UpdateLayout();
+            Check(adminProbe.TableRows == 2);
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a11-merchants", 96);
+            adminProbe.Navigate("A46");
+            adminProbe.Window.UpdateLayout();
+            Check(adminProbe.TableRows >= 3);
+        });
+
+        using var merchantProbe = new MerchantInterfaceProbe(apiUri);
+        merchantProbe.Window.ShowActivated = false;
+        merchantProbe.Window.Show();
+        merchantProbe.Window.UpdateLayout();
+
+        await Test("handover-merchant-creates-draft-and-image", "http", async () =>
+        {
+            Check(merchantProbe.ScreenId == "M16");
+            CaptureDpis(merchantProbe.Window, captureDir, "merchant-m16-login", 96, 120, 144);
+            await UiLogin(merchantProbe.Window, "اسم الحساب", merchantLogin, merchantPass,
+                () => !Descendants(merchantProbe.Window).OfType<PasswordBox>().Any(p => p.IsVisible));
+            Step = "wait-for-merchant-branches";
+            await WaitFor(() => merchantProbe.BranchCount == 1);
+            merchantProbe.Window.UpdateLayout();
+            Check(merchantProbe.BranchCount == 1);
+            CaptureDpis(merchantProbe.Window, captureDir, "merchant-m16-dashboard", 96);
+
+            merchantProbe.Navigate("M20");
+            merchantProbe.Window.UpdateLayout();
+            Step = "empty-merchant-table-count";
+            Check(merchantProbe.TableRows == 0);
+            Check(Named<TextBlock>(merchantProbe.Window, "عدد نتائج القائمة").Text == "0 سجل");
+            merchantProbe.Navigate("M37");
+            merchantProbe.Window.UpdateLayout();
+            var m37Boxes = Descendants(merchantProbe.Window).OfType<TextBox>().Select(t => t.Text).ToArray();
+            Check(!m37Boxes.Any(t => t.Contains("حقيبة") || t.Contains("مصباح")));
+
+            var pngBytes = await File.ReadAllBytesAsync(S(cfg, "pngPath"));
+            imgSha = Sha256Hex(pngBytes);
+            assetId = await api.UploadImageAsync(merchantProbe.Token!, new UploadIntent(pngBytes, "image/png", branchId));
+            var content = new JsonObject
+            {
+                ["category"] = "phone",
+                ["condition"] = "new",
+                ["currency"] = "YER",
+                ["brand"] = "Samsung",
+                ["model"] = "Galaxy A55",
+                ["storageGb"] = 256,
+                ["ramGb"] = 8,
+                ["color"] = "أسود",
+                ["suggestedTitle"] = "Samsung Galaxy A55 Handover",
+                ["description"] = "جهاز جديد بضمان موثق للتجربة الفعليّة",
+                ["supplyAmount"] = "54000.25",
+                ["initialQuantity"] = 5,
+                ["proposedWarranty"] = "ضمان الوكيل والمورد",
+                ["mediaAssetIds"] = new JsonArray(assetId),
+                ["warrantyOptions"] = new JsonArray(new JsonObject
+                {
+                    ["duration"] = 6,
+                    ["unit"] = "month",
+                    ["guarantorKind"] = "supplier",
+                    ["guarantorName"] = "شركة المراجعة الحديثة",
+                    ["coverage"] = "عيوب التصنيع والشاشة",
+                    ["exclusions"] = "الكسر والسوائل",
+                    ["claimProcedure"] = "تقديم طلب عبر تطبيق مقطوب",
+                    ["startTerms"] = "من تاريخ التسليم للعميل",
+                    ["replacementTerms"] = "استبدال أو إصلاح خلال 48 ساعة"
+                })
+            };
+            var created = await api.SendDraftAsync(merchantProbe.Token!, CatalogIntents.CreateDraft(branchId, content));
+            draftId = created.Id;
+            await merchantProbe.RefreshAsync();
+            await merchantProbe.OpenDraftAsync(draftId);
+            merchantProbe.Window.UpdateLayout();
+            Check(merchantProbe.EditingDraft?.Id == draftId && merchantProbe.ImageCount >= 1);
+            var m37Banner = Descendants(merchantProbe.Window).OfType<TextBlock>().Any(t => t.Text.Contains(draftId[..8]));
+            Check(m37Banner);
+            CaptureDpis(merchantProbe.Window, captureDir, "merchant-m37-draft", 96, 120, 144);
+
+            var prevH = merchantProbe.Window.MinHeight;
+            merchantProbe.Window.MinHeight = 360;
+            merchantProbe.Window.Height = 420;
+            merchantProbe.Window.UpdateLayout();
+            merchantProbe.SetScrollOffset(32);
+            merchantProbe.Window.UpdateLayout();
+            var beforeScroll = merchantProbe.ScrollOffset;
+            merchantProbe.Navigate("M37");
+            merchantProbe.Window.UpdateLayout();
+            Check(beforeScroll > 10 && Math.Abs(merchantProbe.ScrollOffset - beforeScroll) < 2);
+            merchantProbe.Window.Height = 850;
+            merchantProbe.Window.MinHeight = prevH;
+            merchantProbe.Window.UpdateLayout();
+
+            Step = "merchant-submit-button";
+            await MerchantAction(merchantProbe.Window, "إرسال للمراجعة", "تم الإرسال");
+            var submitted = await api.GetDraftAsync(merchantProbe.Token!, "merchant", draftId);
+            Check(submitted.State == "pending_review");
+            await merchantProbe.RefreshAsync();
+            merchantProbe.Navigate("M20");
+            merchantProbe.Window.UpdateLayout();
+            Check(merchantProbe.TableRows == 1);
+            Step = "merchant-table-columns-and-count";
+            Check(Named<TextBlock>(merchantProbe.Window, "عدد نتائج القائمة").Text == "1–1 من 1 سجلًا");
+            var merchantGrid = Descendants(merchantProbe.Window).OfType<DataGrid>().First();
+            Check((string)merchantGrid.Columns[2].Header == "الكمية" &&
+                (string)merchantGrid.Columns[3].Header == "سعر التوريد (ر.ي)" &&
+                (string)merchantGrid.Columns[4].Header == "الحالة");
+            CaptureDpis(merchantProbe.Window, captureDir, "merchant-m20-list", 96);
+        });
+
+        await Test("handover-admin-review-changes-and-merchant-resubmit", "http", async () =>
+        {
+            await adminProbe.RefreshAsync();
+            adminProbe.Navigate("A08");
+            adminProbe.Window.UpdateLayout();
+            Check(adminProbe.TableRows == 1);
+            await adminProbe.OpenDraftAsync(draftId);
+            adminProbe.Window.UpdateLayout();
+            Check(adminProbe.ScreenId == "A09" && adminProbe.SelectedDraft?.Id == draftId && adminProbe.ImageCount == 1);
+            var a09Texts = Descendants(adminProbe.Window).OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Check(!a09Texts.Any(t => t.Contains("مصباح محمول")));
+            Check(a09Texts.Any(t => t.Contains("Samsung Galaxy A55 Handover")));
+            Step = "review-price-before-approval";
+            AssertReviewPrices(adminProbe.Window, "بانتظار الاعتماد");
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a09-review", 96, 120, 144);
+
+            Step = "admin-request-changes-button";
+            await ReviewAction(adminProbe.Window, "طلب تعديل", "معاينة القرار", "تم حفظ قرار المراجعة.",
+                review => Named<TextBox>(review, "سبب قرار المراجعة").Text = "يرجى تحديث الموديل وتوضيح بند الكسر");
+            var reqChanges = await api.GetDraftAsync(adminProbe.Token!, "admin", draftId);
+            Check(reqChanges.State == "changes_requested" && reqChanges.Version == 3);
+
+            await merchantProbe.OpenDraftAsync(draftId);
+            merchantProbe.Window.UpdateLayout();
+            Check(Descendants(merchantProbe.Window).OfType<TextBlock>().Any(t => t.Text.Contains("يرجى تحديث الموديل وتوضيح بند الكسر")));
+
+            var revised = (JsonObject)merchantProbe.EditingDraft!.Content.DeepClone();
+            revised["suggestedTitle"] = "Samsung Galaxy A55 Rev2 Handover";
+            Step = "merchant-save-edited-title-button";
+            Named<TextBox>(merchantProbe.Window, "الاسم").Text = revised["suggestedTitle"]!.ToString();
+            await MerchantAction(merchantProbe.Window, "حفظ مسودة", "تم الحفظ");
+            var updated = await api.GetDraftAsync(merchantProbe.Token!, "merchant", draftId);
+            Check(updated.Version == 4 && updated.Revision == 2);
+
+            bool conflictHit = false;
+            try { await api.SendDraftAsync(merchantProbe.Token!, CatalogIntents.UpdateDraft(draftId, 3, revised)); }
+            catch (ApiException ex) when (ex.Status == 409) { conflictHit = true; }
+            Check(conflictHit);
+
+            var otherSession = await api.LoginAsync(otherLogin, otherPass);
+            bool deniedHit = false;
+            try { await api.GetDraftAsync(otherSession.Token, "merchant", draftId); }
+            catch (ApiException ex) when (ex.Status is 403 or 404) { deniedHit = true; }
+            Check(deniedHit);
+
+            await MerchantAction(merchantProbe.Window, "إرسال للمراجعة", "تم الإرسال");
+            var resubmitted = await api.GetDraftAsync(merchantProbe.Token!, "merchant", draftId);
+            Check(resubmitted.State == "pending_review" && resubmitted.Version == 5 && resubmitted.Revision == 2);
+        });
+
+        await Test("handover-admin-approve-warranty-commit-no-publish", "http", async () =>
+        {
+            await adminProbe.OpenDraftAsync(draftId);
+            Step = "admin-approve-warranty-button";
+            await ReviewAction(adminProbe.Window, "معاينة وتأكيد اعتماد خيار الضمان", "معاينة اعتماد خيار الضمان",
+                "تم اعتماد خيار الضمان وتسجيله في PostgreSQL.", review =>
+                {
+                    Named<TextBox>(review, "سعر العميل المعتمد").Text = "59500.50";
+                    Named<TextBox>(review, "مرجع الاتفاق الخاص").Text = "AGR-HANDOVER-2026";
+                });
+            var approved = await api.GetDraftAsync(adminProbe.Token!, "admin", draftId);
+            Check(approved.Version == 6 && approved.WarrantyApprovals.Count == 1);
+
+            var skuRes = await api.SendJsonAsync(adminProbe.Token!, CatalogIntents.CreateSku("Samsung Galaxy A55 Rev2 Handover"));
+            skuId = skuRes["skuId"]!.GetValue<string>();
+            var linked = await api.SendDraftAsync(adminProbe.Token!, CatalogIntents.LinkProduct(draftId, 6, 2, skuId));
+            var offRes = await api.SendJsonAsync(adminProbe.Token!, CatalogIntents.CreateOffer(branchId, skuId, 5, "54000.25", "0.08"));
+            offerId = offRes["offerId"]!.GetValue<string>();
+            var commitIntent = CatalogIntents.CommitWarranty(draftId, linked.Version, linked.Revision, 0, offerId, merchantId, "AGR-HANDOVER-2026");
+            var committed = await api.SendDraftAsync(adminProbe.Token!, commitIntent);
+            var committedAgain = await api.SendDraftAsync(adminProbe.Token!, commitIntent);
+            Check(committedAgain.Version == committed.Version && committed.WarrantyCommitments.Count == 1 && !committed.Published);
+
+            await adminProbe.OpenDraftAsync(draftId);
+            adminProbe.Navigate("A08");
+            adminProbe.Window.UpdateLayout();
+            Check(Named<TextBlock>(adminProbe.Window, "عدد نتائج القائمة").Text == "1–1 من 1 سجلًا");
+            var adminGrid = Descendants(adminProbe.Window).OfType<DataGrid>().First();
+            Check((string)adminGrid.Columns[1].Header == "التاجر" && (string)adminGrid.Columns[2].Header == "سعر التوريد (ر.ي)");
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a08-committed", 96);
+            adminProbe.Navigate("A09");
+            adminProbe.Window.UpdateLayout();
+            AssertReviewPrices(adminProbe.Window, "59500.50 ر.ي");
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a09-committed", 96);
+
+            var state = new JsonObject
+            {
+                ["draftId"] = draftId,
+                ["assetId"] = assetId,
+                ["imageSha256"] = imgSha,
+                ["expectedVersion"] = committed.Version,
+                ["expectedRevision"] = committed.Revision,
+                ["expectedTitle"] = committed.Title,
+                ["skuId"] = skuId,
+                ["offerId"] = offerId
+            };
+            await File.WriteAllTextAsync(S(cfg, "statePath"), state.ToJsonString());
+        });
+    }
+
+    internal static async Task RunPhase2()
+    {
+        var cfg = Config();
+        var apiUri = new Uri(S(cfg, "apiUrl"));
+        var captureDir = S(cfg, "captureDir");
+        var state = JsonNode.Parse(await File.ReadAllTextAsync(S(cfg, "statePath")))!.AsObject();
+        var draftId = S(state, "draftId");
+        var assetId = S(state, "assetId");
+        var expectedSha = S(state, "imageSha256");
+        var expectedVer = state["expectedVersion"]!.GetValue<int>();
+        var expectedRev = state["expectedRevision"]!.GetValue<int>();
+        var expectedTitle = S(state, "expectedTitle");
+
+        using var api = new CatalogApi(apiUri);
+        using var adminProbe = new AdminInterfaceProbe(apiUri);
+        adminProbe.Window.ShowActivated = false;
+        adminProbe.Window.Show();
+        adminProbe.Window.UpdateLayout();
+
+        await Test("handover-post-restart-admin-verifies-same-id-and-png", "http", async () =>
+        {
+            await UiLogin(adminProbe.Window, "حساب الموظف", S(cfg, "adminLogin"), S(cfg, "adminPassword"), () => adminProbe.ScreenId == "A02");
+            await adminProbe.OpenDraftAsync(draftId);
+            adminProbe.Window.UpdateLayout();
+            var d = adminProbe.SelectedDraft ?? throw new InvalidOperationException();
+            Check(d.Id == draftId && d.Title == expectedTitle && d.Version == expectedVer && d.Revision == expectedRev);
+            AssertReviewPrices(adminProbe.Window, "59500.50 ر.ي");
+            Check(d.WarrantyApprovals.Count == 1 && d.WarrantyApprovals[0].SaleAmount == "59500.50");
+            Check(d.WarrantyCommitments.Count == 1 && d.WarrantyCommitments[0].AgreementRef == "AGR-HANDOVER-2026");
+            Check(!d.Published && adminProbe.ImageCount == 1);
+            var bytes = await api.GetImageAsync(adminProbe.Token!, "admin", assetId);
+            Check(Sha256Hex(bytes) == expectedSha);
+            CaptureDpis(adminProbe.Window, captureDir, "admin-a09-post-restart", 96);
+        });
+
+        using var merchantProbe = new MerchantInterfaceProbe(apiUri);
+        merchantProbe.Window.ShowActivated = false;
+        merchantProbe.Window.Show();
+        merchantProbe.Window.UpdateLayout();
+
+        await Test("handover-post-restart-merchant-verifies-same-id-and-png", "http", async () =>
+        {
+            await UiLogin(merchantProbe.Window, "اسم الحساب", S(cfg, "merchantLogin"), S(cfg, "merchantPassword"),
+                () => !Descendants(merchantProbe.Window).OfType<PasswordBox>().Any(p => p.IsVisible));
+            await merchantProbe.OpenDraftAsync(draftId);
+            merchantProbe.Window.UpdateLayout();
+            var d = merchantProbe.EditingDraft ?? throw new InvalidOperationException();
+            Check(d.Id == draftId && d.Title == expectedTitle && d.Version == expectedVer && d.Revision == expectedRev);
+            var bytes = await api.GetImageAsync(merchantProbe.Token!, "merchant", assetId);
+            Check(Sha256Hex(bytes) == expectedSha);
+            CaptureDpis(merchantProbe.Window, captureDir, "merchant-m37-post-restart", 96);
+        });
+    }
+}
