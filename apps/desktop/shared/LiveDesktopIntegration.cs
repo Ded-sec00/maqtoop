@@ -35,10 +35,9 @@ public sealed partial class InterfaceWindow
     readonly ScrollViewer liveScrollViewer = new();
     bool liveClosing;
     Border? livePrivacyCover;
-#if !ADMIN
-    Border? liveMerchantLoginCover;
-    PasswordBox? liveMerchantPasswordBox;
-#endif
+    SignInView? signIn;
+    bool openingWorkspace;
+
 
 #if ADMIN
     readonly List<OptionItem> liveMerchants = new();
@@ -96,7 +95,10 @@ public sealed partial class InterfaceWindow
             Source = new Uri($"/{GetType().Assembly.GetName().Name};component/Views/ReferenceTheme.xaml", UriKind.Relative)
         });
         Title = role == "admin" ? "مقطوب | الإدارة" : "مقطوب | التاجر";
-        Width = 1280; Height = 850; MinWidth = 860; MinHeight = 640;
+        Width = Math.Min(1280, SystemParameters.WorkArea.Width);
+        Height = Math.Min(850, SystemParameters.WorkArea.Height);
+        MinWidth = Math.Min(400, Width); MinHeight = Math.Min(320, Height);
+        if (liveMode) Loaded += (_, _) => WindowState = WindowState.Maximized;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         UseLayoutRounding = true;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
@@ -126,13 +128,10 @@ public sealed partial class InterfaceWindow
             ConfigureLiveApi(apiUri ?? new Uri("http://127.0.0.1:3000"));
             livePrivacyCover = BuildPrivacyCover();
             host.Children.Add(livePrivacyCover);
-            if (role == "merchant")
-            {
-#if !ADMIN
-                liveMerchantLoginCover = BuildMerchantLoginCover();
-                host.Children.Add(liveMerchantLoginCover);
-#endif
-            }
+            var logo = BitmapDecoder.Create(new Uri(Path.Combine(assets, "media", "brand.ico")),
+                BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames.MaxBy(frame => frame.PixelWidth)!;
+            signIn = new SignInView(role, logo, SignInFromFormAsync, ShowLiveServerDialogAsync);
+            host.Children.Add(signIn);
             HookLiveWindowLifecycle();
             Content = host;
             UpdateLivePrivacyCover();
@@ -156,6 +155,7 @@ public sealed partial class InterfaceWindow
                 else ShowLiveMessage("تسجيل الدخول مطلوب", "سجّل الدخول بحسابك المخول قبل استعراض الشاشات.");
                 e.Handled = true;
             }
+            if (liveMode && liveGuard?.IsActive != true) return;
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.P) { PrintDesktopPage(); e.Handled = true; }
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.J) { ShowJournal(); e.Handled = true; }
         };
@@ -225,116 +225,11 @@ public sealed partial class InterfaceWindow
         return new Border { Background = ColorBrush("#f6f6f8"), Visibility = Visibility.Collapsed, Child = panel };
     }
 
-#if !ADMIN
-    Border BuildMerchantLoginCover()
-    {
-        var card = new Border
-        {
-            Background = Brushes.White,
-            BorderBrush = ColorBrush("#e2e4ea"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(28),
-            Width = 420,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            FlowDirection = FlowDirection.RightToLeft
-        };
-        var panel = new StackPanel();
-        panel.Children.Add(new TextBlock
-        {
-            Text = "مقطوب | التاجر على ويندوز",
-            FontFamily = arabic,
-            FontSize = 22,
-            FontWeight = FontWeights.Bold,
-            Foreground = ColorBrush("#151923"),
-            Margin = new Thickness(0, 0, 0, 6)
-        });
-        panel.Children.Add(new TextBlock
-        {
-            Text = "سجّل الدخول بحساب التاجر المخول للوصول إلى منتجات الفرع والمسودات.",
-            FontFamily = arabic,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = ColorBrush("#626774"),
-            Margin = new Thickness(0, 0, 0, 18)
-        });
-        panel.Children.Add(new TextBlock { Text = "اسم الحساب", FontFamily = arabic, Margin = new Thickness(0, 0, 0, 4) });
-        var loginBox = new TextBox { FontFamily = arabic, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 12), FlowDirection = FlowDirection.LeftToRight };
-        System.Windows.Automation.AutomationProperties.SetName(loginBox, "اسم الحساب");
-        panel.Children.Add(loginBox);
-        panel.Children.Add(new TextBlock { Text = "كلمة المرور", FontFamily = arabic, Margin = new Thickness(0, 0, 0, 4) });
-        var pwBox = new PasswordBox { Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 12), FlowDirection = FlowDirection.LeftToRight };
-        System.Windows.Automation.AutomationProperties.SetName(pwBox, "كلمة المرور");
-        liveMerchantPasswordBox = pwBox;
-        panel.Children.Add(pwBox);
-        var errorText = new TextBlock { FontFamily = arabic, Foreground = ColorBrush("#ab142a"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
-        panel.Children.Add(errorText);
-        var loginBtn = new Button
-        {
-            Content = "دخول",
-            FontFamily = arabic,
-            FontWeight = FontWeights.SemiBold,
-            Background = ColorBrush("#e60022"),
-            Foreground = Brushes.White,
-            Padding = new Thickness(16, 10, 16, 10),
-            Margin = new Thickness(0, 0, 0, 8)
-        };
-        var serverBtn = new Button
-        {
-            Content = "إعداد الاتصال بالخادم",
-            FontFamily = arabic,
-            Padding = new Thickness(14, 8, 14, 8)
-        };
-        loginBtn.Click += async (_, _) =>
-        {
-            if (liveGuard == null) return;
-            var user = loginBox.Text.Trim();
-            var pass = pwBox.Password;
-            pwBox.Clear();
-            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(pass))
-            {
-                errorText.Text = "أدخل اسم الحساب وكلمة المرور.";
-                return;
-            }
-            errorText.Text = "جاري التحقق...";
-            loginBtn.IsEnabled = false;
-            try
-            {
-                var ok = await liveGuard.LoginAsync(user, pass);
-                if (!ok)
-                {
-                    errorText.Text = liveGuard.Error ?? "تعذر تسجيل الدخول.";
-                    return;
-                }
-                errorText.Text = "";
-                await RefreshMerchantLiveAsync();
-                UpdateLivePrivacyCover();
-                Navigate("M16", false);
-            }
-            finally
-            {
-                loginBtn.IsEnabled = true;
-            }
-        };
-        serverBtn.Click += async (_, _) => await ShowLiveServerDialogAsync();
-        panel.Children.Add(loginBtn);
-        panel.Children.Add(serverBtn);
-        card.Child = panel;
-        return new Border { Background = ColorBrush("#f6f6f8"), Visibility = Visibility.Collapsed, Child = card };
-    }
-#endif
-
     void UpdateLivePrivacyCover()
     {
         if (livePrivacyCover == null || liveGuard == null) return;
-#if !ADMIN
-        if (liveMerchantLoginCover != null)
-        {
-            liveMerchantLoginCover.Visibility = liveGuard.Current == null
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-        }
-#endif
+        if (signIn != null) signIn.Visibility = (openingWorkspace || liveGuard.Current == null) ? Visibility.Visible : Visibility.Collapsed;
+        liveScrollViewer.Visibility = liveGuard.IsActive && !openingWorkspace ? Visibility.Visible : Visibility.Collapsed;
         livePrivacyCover.Visibility = liveGuard.Current != null && !liveGuard.IsActive
             ? Visibility.Visible
             : Visibility.Collapsed;
@@ -393,9 +288,7 @@ public sealed partial class InterfaceWindow
     void ClearPasswordInputs()
     {
         foreach (var pw in canvas.Children.OfType<PasswordBox>()) pw.Clear();
-#if !ADMIN
-        liveMerchantPasswordBox?.Clear();
-#endif
+        signIn?.ClearPassword();
     }
 
     void ClearLiveSessionData()
@@ -1041,7 +934,24 @@ public sealed partial class InterfaceWindow
     internal int LiveMerchantBranchCount => liveBranches.Count;
     internal int LiveMerchantImageCount => liveDraftImages.Count + (merchantImage != null ? 1 : 0);
 #endif
-    internal async Task<bool> LiveLoginForTestAsync(string login, string password)
+    internal Task<bool> LiveLoginForTestAsync(string login, string password) => SignInAndOpenWorkspaceAsync(login, password);
+
+    async Task<string?> SignInFromFormAsync(string name, string password)
+    {
+        openingWorkspace = true;
+        try
+        {
+            if (await SignInAndOpenWorkspaceAsync(name, password)) return null;
+            return liveGuard?.Error ?? "تعذر تسجيل الدخول. تحقق من الحساب والاتصال بالخادم.";
+        }
+        finally
+        {
+            openingWorkspace = false;
+            UpdateLivePrivacyCover();
+        }
+    }
+
+    async Task<bool> SignInAndOpenWorkspaceAsync(string login, string password)
     {
         if (liveGuard == null) return false;
         var ok = await liveGuard.LoginAsync(login, password);
