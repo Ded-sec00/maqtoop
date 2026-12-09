@@ -79,6 +79,7 @@ class CustomerWarrantyOption {
 class CatalogItem {
   const CatalogItem({
     required this.submissionId,
+    required this.publishedRevision,
     required this.skuId,
     required this.skuName,
     required this.title,
@@ -95,6 +96,7 @@ class CatalogItem {
   });
 
   final String submissionId;
+  final int publishedRevision;
   final String skuId;
   final String skuName;
   final String title;
@@ -111,6 +113,7 @@ class CatalogItem {
 
   factory CatalogItem.fromJson(Map<String, dynamic> j) => CatalogItem(
     submissionId: (j['submissionId'] ?? '').toString(),
+    publishedRevision: (j['publishedRevision'] as num?)?.toInt() ?? 0,
     skuId: (j['skuId'] ?? '').toString(),
     skuName: (j['skuName'] ?? '').toString(),
     title: (j['title'] ?? j['skuName'] ?? '').toString(),
@@ -136,19 +139,16 @@ class CustomerAddress {
     required this.addressId,
     required this.city,
     required this.label,
-    required this.roadDistanceKm,
   });
 
   final String addressId;
   final String city;
   final String label;
-  final double? roadDistanceKm;
 
   factory CustomerAddress.fromJson(Map<String, dynamic> j) => CustomerAddress(
     addressId: (j['addressId'] ?? '').toString(),
     city: (j['city'] ?? 'Sanaa').toString(),
     label: (j['label'] ?? '').toString(),
-    roadDistanceKm: (j['roadDistanceKm'] as num?)?.toDouble(),
   );
 }
 
@@ -161,7 +161,13 @@ class WarrantyCardInfo {
     required this.guarantorName,
     required this.coverage,
     required this.status,
-    required this.agreementRef,
+    required this.activatedAt,
+    required this.expiresAt,
+    required this.activationPending,
+    required this.exclusions,
+    required this.claimProcedure,
+    required this.replacementTerms,
+    required this.claims,
   });
 
   final String cardId;
@@ -171,7 +177,17 @@ class WarrantyCardInfo {
   final String guarantorName;
   final String coverage;
   final String status;
-  final String agreementRef;
+  final DateTime? activatedAt;
+  final DateTime? expiresAt;
+  final String activationPending;
+  final String exclusions;
+  final String claimProcedure;
+  final String replacementTerms;
+  final List<WarrantyClaimInfo> claims;
+
+  bool get canOpenClaim => status == 'active' &&
+      (expiresAt?.isAfter(DateTime.now()) ?? false) &&
+      !claims.any((claim) => claim.status == 'open');
 
   factory WarrantyCardInfo.fromJson(Map<String, dynamic> j) =>
       WarrantyCardInfo(
@@ -182,7 +198,30 @@ class WarrantyCardInfo {
         guarantorName: (j['guarantorName'] ?? '').toString(),
         coverage: (j['coverage'] ?? '').toString(),
         status: (j['status'] ?? 'issued').toString(),
-        agreementRef: (j['agreementRef'] ?? '').toString(),
+        activatedAt: DateTime.tryParse((j['activatedAt'] ?? '').toString()),
+        expiresAt: DateTime.tryParse((j['expiresAt'] ?? '').toString()),
+        activationPending: (j['activationPending'] ?? '').toString(),
+        exclusions: (j['exclusions'] ?? '').toString(),
+        claimProcedure: (j['claimProcedure'] ?? '').toString(),
+        replacementTerms: (j['replacementTerms'] ?? '').toString(),
+        claims: ((j['claims'] as List?) ?? const [])
+            .map((e) => WarrantyClaimInfo.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+      );
+}
+
+class WarrantyClaimInfo {
+  const WarrantyClaimInfo(this.id, this.status, this.description);
+
+  final String id;
+  final String status;
+  final String description;
+
+  factory WarrantyClaimInfo.fromJson(Map<String, dynamic> json) =>
+      WarrantyClaimInfo(
+        (json['claimId'] ?? '').toString(),
+        (json['status'] ?? '').toString(),
+        (json['description'] ?? '').toString(),
       );
 }
 
@@ -336,7 +375,6 @@ class CustomerApi {
   Future<CustomerAddress> createAddress(
     String token, {
     required String label,
-    double? roadDistanceKm,
     String? key,
   }) async {
     final res = await _request(
@@ -347,7 +385,6 @@ class CustomerApi {
       body: {
         'city': 'Sanaa',
         'label': label.trim(),
-        if (roadDistanceKm != null) 'roadDistanceKm': roadDistanceKm,
       },
     );
     return CustomerAddress.fromJson(res);
@@ -356,8 +393,10 @@ class CustomerApi {
   Future<Map<String, dynamic>> createQuote(
     String token, {
     required String skuId,
+    required String submissionId,
+    required int publishedRevision,
     required String deliveryAddressId,
-    int? optionIndex,
+    required int optionIndex,
     String paymentMethod = 'prepaid',
     String? key,
   }) => _request(
@@ -367,11 +406,26 @@ class CustomerApi {
     idempotencyKey: key ?? newIdempotencyKey('quote'),
     body: {
       'skuId': skuId,
+      'submissionId': submissionId,
+      'publishedRevision': publishedRevision,
       'quantity': 1,
       'deliveryAddressId': deliveryAddressId,
-      if (optionIndex != null) 'optionIndex': optionIndex,
+      'optionIndex': optionIndex,
       'paymentMethod': paymentMethod,
     },
+  );
+
+  Future<Map<String, dynamic>> openWarrantyClaim(
+    String token, {
+    required String cardId,
+    required String description,
+    required String key,
+  }) => _request(
+    'POST',
+    '/v1/customer/warranty-claims',
+    token: token,
+    idempotencyKey: key,
+    body: {'cardId': cardId, 'description': description},
   );
 
   Future<Map<String, dynamic>> reserveCheckout(

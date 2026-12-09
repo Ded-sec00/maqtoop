@@ -73,3 +73,17 @@ demo.example.com {
   1. أوقف الـReverse Proxy ثم أوقف `node backend/demo-server.mjs`.
   2. أوقف صلاحيات أو احذف سجلات `purchase_api.http_session` وأدر كلمات مرور أدوار PostgreSQL الستة.
   3. أتلف نسخة التجربة وبيانات المستخدمين التجريبيين بعد حفظ الأدلة المنقّحة فقط، وأبقِ ملفات التوقيع الخاصة مفصولة.
+## اعتماد بيانات الشراء والضمان
+
+شغّل الترحيلات حتى `016` من ملف الإعداد الخاص بالديمو. يتيح الخادم عمليات الشراء والنشر في `catalog.enabled: true` مع `catalog.demo: true`، ويطبق صلاحيات الدور في PostgreSQL. تحتاج العمليات أدلة الفروع والموردين الفعلية في تجربة العميل. احفظ مرجع الدليل في التطبيق وسجّل الأصل في مخزن خاص.
+
+| الطلب | من يرسله | البيانات المطلوبة |
+| --- | --- | --- |
+| `POST /v1/admin/acceptance/offer-evidence` | الإدارة | `offerId`, `merchantRegisteredAt`, `offerListedAt`, `completedOrders`, `evidenceRef`. أضف `reliabilityPercent` عند انطباق الحد، و`courierRoadKm` لحسم تعادل التوريد والعمولة. |
+| `POST /v1/admin/acceptance/road-distance` | الإدارة | `addressId`, `branchId`, `roadKm`, `evidenceRef` لقياس مسافة الطريق المعتمدة. طبّق سياسة الفرع على نفس العنوان عند تغيّرها. |
+| `POST /v1/admin/acceptance/warranty-policy` | الإدارة | `submissionId`, `revision`, `optionIndex`, `startEvent` بقيمة `delivery` أو `verified_activation`، و`serialRequired`. يثبت الاعتماد لهذه النسخة. |
+| `POST /v1/admin/acceptance/warranty-unit` | الإدارة | `cardId`, `evidenceRef` ومعه `serialNumber` عند اشتراطه و`verifyActivation: true` عند تحقق حدث التفعيل. تسمح البطاقة المعلقة بإعادة محاولة تفعيلها بعد توفر الدليل. |
+| `POST /v1/quotes` ثم `POST /v1/quotes/:id/checkout` | العميل | يحمل عرض السعر `submissionId`, `publishedRevision`, `optionIndex`, `skuId`, `deliveryAddressId`, `quantity: 1` و`paymentMethod`. يرجع السعر النهائي من الخادم. |
+| `POST /v1/customer/warranty-claims` ثم `GET /v1/orders` | صاحب الطلب | يرسل `cardId` ووصف المشكلة داخل مدة الضمان، ويتابع حالة المطالبة ضمن البطاقة. |
+
+ترسل الطلبات بتوثيق Bearer و`Idempotency-Key` فريد لكل عملية كتابة. أعد المفتاح نفسه والبيانات نفسها عند انقطاع الاستجابة. مسافة الطريق تعتمدها العمليات من خريطة أو مزود موثوق لكل زوج عنوان وفرع. أثناء قبول الديمو تُسجل الإدارة الدليل عبر API. يتطلب نقلها إلى التشغيل التحقق من مصدر القياس وإجراء مراجعته.

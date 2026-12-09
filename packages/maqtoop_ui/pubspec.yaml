@@ -16,6 +16,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/OFL.txt
     - assets/screens.json
     - assets/media/
   fonts:
