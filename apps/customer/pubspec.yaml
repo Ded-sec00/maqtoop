@@ -1,0 +1,17 @@
+name: maqtoop_customer
+description: Native Maqtoop customer application interfaces.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ^3.14.0
+dependencies:
+  material_ui: 1.11.1
+  flutter:
+    sdk: flutter
+  maqtoop_ui:
+    path: ../../packages/maqtoop_ui
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DefineConstants>ADMIN</DefineConstants>
+    <AssemblyName>Maqtoop.Admin</AssemblyName>
+    <ApplicationIcon>../../../packages/maqtoop_ui/assets/media/brand.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../shared/*.cs" Link="%(Filename)%(Extension)" />
+    <Page Include="../shared/Views/*.xaml" Link="Views/%(Filename)%(Extension)" />
+    <Content Include="../../../packages/maqtoop_ui/assets/**/*" Link="assets/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

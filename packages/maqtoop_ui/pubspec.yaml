@@ -1,0 +1,33 @@
+name: maqtoop_ui
+description: Native Maqtoop reference widgets and design assets.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  material_ui: 1.11.1
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/screens.json
+    - assets/media/
+  fonts:
+    - family: Maqtoob
+      fonts:
+        - asset: assets/media/504d7407d86875acf7d0.ttf
+          weight: 400
+        - asset: assets/media/ded6fc7359ca36d15d7a.ttf
+          weight: 700
+    - family: MaqtoobLatin
+      fonts:
+        - asset: assets/media/89c3c497f618fdaa0b2d.ttf
+          weight: 400
+        - asset: assets/media/e83493c945848ecd4a9a.ttf
+          weight: 700

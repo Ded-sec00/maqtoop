@@ -11,7 +11,7 @@ These instructions apply to the entire repository. Read [RULES.md](RULES.md) and
 - Follow the latest explicit user decisions; document superseded decisions instead of silently combining them.
 
 ## Non-negotiable project boundaries
-- Customer: Android/iOS. Merchant: Android/iOS/Windows. Admin: Windows only. Courier: Android.
+- Customer: Android/iOS. Merchant: Android/iOS Flutter and Windows WPF/.NET. Admin: Windows WPF/.NET only. Courier: Android Flutter. Owner confirmed this desktop technology change on 2026-12-02; see `docs/design/NATIVE_INTERFACES.md`. Keep legacy Flutter desktop integrations until their WPF replacements are verified.
 - No user-facing web application for any role. Shared server APIs are still required.
 - Do not implement business features merely because they appear in the roadmap.
 - Do not import the old project's code, database, credentials, or test claims wholesale.
@@ -23,6 +23,9 @@ These instructions apply to the entire repository. Read [RULES.md](RULES.md) and
 - Do not claim backups work without isolated restore evidence. Never overwrite live data with an older backup without incident authorization and reconciliation of subsequent writes and external payments.
 
 ## Work and handoff
+- Primary UI reference (owner confirmation, 2026-12-05): Maqtoob_UI_Editable (1).html supplied by the owner, held privately outside Git. Verify its SHA-256 against screens.json before extracting changes. Its typography, identity, images, text and layout govern all interface work.
+- Reference fidelity (owner clarification, 2026-12-03): use the supplied design's embedded Noto Sans Arabic/Noto Sans fonts and original SVG icons. Do not add permanent review buttons, navigation bars or status strips outside the reference. Admin review directory is available with F2. Preserve working native controls and navigation.
+- Current authorized phase (owner steering, 2026-12-05): complete the admin and merchant Windows WPF interfaces and their local interactive workflows using the primary UI reference. Update the desktop shortcuts to verified builds. Phone installation remains deferred.
 - Use a short task branch and a pull request; do not self-approve or merge without the required review.
 - Use available skills by capability; missing optional skills do not block ordinary work.
 - Do not install skills or dependencies unrelated to the active task.

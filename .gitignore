@@ -10,6 +10,11 @@
 node_modules/
 .dart_tool/
 build/
+bin/
+obj/
+__pycache__/
+**/local.properties
+**/.gradle/
 dist/
 coverage/
 *.log
