@@ -5,13 +5,13 @@ const { mkdtemp, rm } = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { createRequire } = require('node:module');
 const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const EmbeddedPostgres = require('embedded-postgres').default;
 const { Client } = require('pg');
-const sharp = require('sharp');
-
 const root = path.resolve(__dirname, '../..');
+const sharp = createRequire(path.join(root, 'backend/package.json'))('sharp');
 const secret = () => randomBytes(24).toString('base64url');
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 

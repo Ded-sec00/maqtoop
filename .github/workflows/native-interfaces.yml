@@ -3,6 +3,7 @@ name: Native interface coverage
 on:
   push:
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
@@ -13,6 +14,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         role: [admin, merchant]
     steps:
@@ -21,23 +23,17 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
       - name: Verify local asset and channel coverage
         run: python scripts/design/test_manifest.py
-      - name: Build WPF application
+      - name: Build and verify WPF application
         shell: pwsh
-        run: |
-          $project = if ('${{ matrix.role }}' -eq 'admin') { 'Maqtoop.Admin' } else { 'Maqtoop.Merchant' }
-          dotnet build "apps/desktop/${{ matrix.role }}/$project.csproj" --configuration Release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "apps/desktop/${{ matrix.role }}/bin/Release/net10.0-windows/$project.exe" --exercise "$env:RUNNER_TEMP/native-captures"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & "apps/desktop/${{ matrix.role }}/bin/Release/net10.0-windows/$project.exe" --capture "$env:RUNNER_TEMP/native-captures"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: ./scripts/dev/verify-native-interfaces.ps1 -App '${{ matrix.role }}' -OutputPath "$env:RUNNER_TEMP/native-captures"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: wpf-${{ matrix.role }}-interface-evidence
           path: ${{ runner.temp }}/native-captures
+          if-no-files-found: error
           retention-days: 14
 
   mobile:
@@ -65,4 +61,6 @@ jobs:
       - run: flutter pub get --enforce-lockfile
         working-directory: apps/courier
       - run: flutter analyze
+        working-directory: apps/courier
+      - run: flutter test --no-pub
         working-directory: apps/courier

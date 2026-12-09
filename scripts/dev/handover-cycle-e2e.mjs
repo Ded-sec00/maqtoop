@@ -1,16 +1,27 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+if (process.platform !== 'win32') throw new Error('The WPF handover test requires Windows.');
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const requirePg = createRequire(path.join(root, 'db/first_purchase/package.json'));
 const EmbeddedPostgres = requirePg('embedded-postgres').default;
 const { Client } = requirePg('pg');
+const requireBackend = createRequire(path.join(root, 'backend/package.json'));
+const sharp = requireBackend('sharp');
+const { pg_ctl } = await import(pathToFileURL(requirePg.resolve('@embedded-postgres/windows-x64')));
+const execFileAsync = promisify(execFile);
+
+const localDotnet = path.join(root, '.tools', 'dotnet', 'dotnet.exe');
+const dotnetExe = process.env.MAQTOOP_DOTNET || (existsSync(localDotnet) ? localDotnet : 'dotnet');
+const testDll = path.join(root, 'apps/desktop/Maqtoop.Desktop.Tests/bin/Release/net10.0-windows/Maqtoop.Desktop.Tests.dll');
+if (!existsSync(testDll)) throw new Error('Build apps/desktop/Maqtoop.Desktop.slnx in Release before running handover.');
 
 const { runMigrations } = await import(pathToFileURL(path.join(root, 'backend/migrate.mjs')).href);
 const { provisionRoles } = await import(pathToFileURL(path.join(root, 'backend/role-provision.mjs')).href);
@@ -30,9 +41,11 @@ async function freePort() {
 
 const outEvidence = process.env.MAQTOOP_HANDOVER_EVIDENCE
   ? path.resolve(process.env.MAQTOOP_HANDOVER_EVIDENCE)
-  : path.join('E:\\مقطوب\\output', 'handover-review-2026-12-09');
-mkdirSync(outEvidence, { recursive: true });
-const workDir = mkdtempSync(path.join(os.tmpdir(), 'maqtoop-handover-pg-'));
+  : mkdtempSync(path.join(os.tmpdir(), 'maqtoop-handover-evidence-'));
+if (process.env.MAQTOOP_HANDOVER_EVIDENCE) mkdirSync(outEvidence, { recursive: true });
+const workPrefix = path.join(path.resolve(os.tmpdir()), 'maqtoop-handover-pg-');
+const workDir = mkdtempSync(workPrefix);
+const dataDir = path.join(workDir, 'data');
 const pgPort = await freePort();
 const apiPort = await freePort();
 const ownerPass = secret();
@@ -56,33 +69,8 @@ const pngPath = path.join(workDir, 'product-handover.png');
 const statePath = path.join(workDir, 'handover-state.json');
 const cfgPath = path.join(workDir, 'handover-config.json');
 
-// Generate crisp 480x360 PNG test product graphic via Python PIL/zlib
-execFileSync('python', ['-c', `
-import zlib, struct, pathlib
-w, h = 480, 360
-rows = []
-for y in range(h):
-    row = bytearray([0])
-    for x in range(w):
-        if x < 8 or x >= w-8 or y < 8 or y >= h-8:
-            row.extend((230, 0, 34, 255))
-        elif 110 <= x <= 370 and 60 <= y <= 300:
-            if (x - 240)**2 + (y - 180)**2 <= 70**2:
-                row.extend((21, 25, 35, 255))
-            else:
-                row.extend((242, 244, 248, 255))
-        else:
-            row.extend((255, 255, 255, 255))
-    rows.append(bytes(row))
-raw = b''.join(rows)
-def chunk(tag, data):
-    return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
-png = b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b'')
-pathlib.Path(r'${pngPath}').write_bytes(png)
-`], { stdio: 'inherit' });
-
 const pg = new EmbeddedPostgres({
-  databaseDir: path.join(workDir, 'data'),
+  databaseDir: dataDir,
   port: pgPort,
   user: 'maq_owner',
   password: ownerPass,
@@ -91,12 +79,17 @@ const pg = new EmbeddedPostgres({
   autoRehydrateSymlinks: true,
 });
 
-const dotnetExe = path.join('C:\\tmp\\maqtoop-dotnet', 'dotnet.exe');
-const testDll = path.join(root, 'apps/desktop/Maqtoop.Desktop.Tests/bin/Release/net10.0-windows/Maqtoop.Desktop.Tests.dll');
+async function stopPostgres() {
+  if (!existsSync(path.join(dataDir, 'postmaster.pid'))) return;
+  await execFileAsync(pg_ctl, ['stop', '-D', dataDir, '-m', 'fast', '-w', '-t', '15'], {
+    windowsHide: true, timeout: 20000,
+  });
+  if (existsSync(path.join(dataDir, 'postmaster.pid'))) throw new Error('Test PostgreSQL did not shut down.');
+}
 
 function runDotnetAsync(args, env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(dotnetExe, args, { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(dotnetExe, args, { env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 240000 });
     let stdout = '', stderr = '';
     child.stdout.on('data', d => { stdout += d.toString(); });
     child.stderr.on('data', d => { stderr += d.toString(); });
@@ -108,13 +101,28 @@ function runDotnetAsync(args, env) {
   });
 }
 
+async function runPhase(mode, expectedCount) {
+  const output = await runDotnetAsync([testDll, mode], { ...process.env, MAQTOOP_HANDOVER_CONFIG: cfgPath });
+  const report = JSON.parse(output.trim());
+  const ids = new Set(report.tests?.map(test => test.id));
+  if (report.completed !== true || report.failed !== 0 || report.skipped !== 0 ||
+      report.configuration !== 'Release' || report.count !== expectedCount ||
+      report.tests?.length !== expectedCount || ids.size !== expectedCount ||
+      report.tests.some(test => !test.id || test.passed !== true || test.category !== 'http')) {
+    throw new Error(`${mode} did not produce ${expectedCount} passing handover cases.`);
+  }
+  return report;
+}
+
 let api;
+let ownerDb;
 try {
+  await sharp({ create: { width: 480, height: 360, channels: 3, background: '#e60022' } }).png().toFile(pngPath);
   await pg.initialise();
   await pg.start();
   await pg.createDatabase('maqtoop_handover');
 
-  const ownerDb = new Client({ host: '127.0.0.1', port: pgPort, database: 'maqtoop_handover', user: 'maq_owner', password: ownerPass });
+  ownerDb = new Client({ host: '127.0.0.1', port: pgPort, database: 'maqtoop_handover', user: 'maq_owner', password: ownerPass });
   await ownerDb.connect();
   const mig = await runMigrations(ownerDb, { root });
   await provisionRoles(ownerDb, 'maqtoop_handover', roles);
@@ -140,6 +148,7 @@ try {
     [adminLogin, await hashPassword(adminPassword)]
   );
   await ownerDb.end();
+  ownerDb = null;
 
   const makeApi = async () => {
     const svcToken = secret();
@@ -187,31 +196,19 @@ try {
 
   api = await makeApi();
   console.log('[Handover E2E] Phase 1 starting on clean empty PostgreSQL 16 (migrations:', mig.total, ')...');
-  const p1Raw = await runDotnetAsync([testDll, '--handover-phase1'], {
-    ...process.env, MAQTOOP_HANDOVER_CONFIG: cfgPath,
-  });
-  const p1 = JSON.parse(p1Raw.trim());
-  if (p1.failed !== 0 || p1.skipped !== 0) {
-    throw new Error('Phase 1 failed: ' + JSON.stringify(p1));
-  }
+  const p1 = await runPhase('--handover-phase1', 5);
   console.log('[Handover E2E] Phase 1 passed:', p1.count, 'tests.');
 
   console.log('[Handover E2E] Stopping HTTP API + PostgreSQL 16 for restart durability verification...');
   await api.close();
   api = null;
-  await pg.stop();
+  await stopPostgres();
 
   console.log('[Handover E2E] Restarting PostgreSQL 16 + HTTP API on the same data directory...');
   await pg.start();
   api = await makeApi();
 
-  const p2Raw = await runDotnetAsync([testDll, '--handover-phase2'], {
-    ...process.env, MAQTOOP_HANDOVER_CONFIG: cfgPath,
-  });
-  const p2 = JSON.parse(p2Raw.trim());
-  if (p2.failed !== 0 || p2.skipped !== 0) {
-    throw new Error('Phase 2 failed: ' + JSON.stringify(p2));
-  }
+  const p2 = await runPhase('--handover-phase2', 2);
   const persisted = JSON.parse(readFileSync(statePath, 'utf8'));
   const summary = {
     ok: true,
@@ -232,7 +229,15 @@ try {
   writeFileSync(path.join(outEvidence, 'handover-cycle-report.json'), JSON.stringify(summary, null, 2));
   console.log(JSON.stringify(summary, null, 2));
 } finally {
-  if (api) { try { await api.close(); } catch {} }
-  try { await pg.stop(); } catch {}
-  rmSync(workDir, { recursive: true, force: true });
+  try {
+    await ownerDb?.end();
+    await api?.close();
+  } finally {
+    await stopPostgres();
+    const cleanupPath = path.resolve(workDir);
+    if (!cleanupPath.startsWith(workPrefix) || path.dirname(cleanupPath) !== path.dirname(workPrefix)) {
+      throw new Error('Unexpected handover test directory.');
+    }
+    rmSync(cleanupPath, { recursive: true, force: true });
+  }
 }

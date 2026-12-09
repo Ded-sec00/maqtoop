@@ -300,7 +300,7 @@ public sealed partial class InterfaceWindow
                 RestoreMerchantFilters();
             });
         }
-         
+
         RestoreMerchantFilters();
         return true;
     }

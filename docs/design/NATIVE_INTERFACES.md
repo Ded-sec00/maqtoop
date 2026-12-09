@@ -23,14 +23,14 @@
 | `apps/customer` | واجهات العميل Android/iOS |
 | `apps/courier` | واجهات المندوب Android |
 | `apps/merchant/lib/interfaces.dart` | واجهات التاجر الهاتفية؛ منفصلة عن نقطة الدخول التشغيلية الحالية |
-| `apps/desktop/admin` | تطبيق الإدارة WPF، .NET 10 |
-| `apps/desktop/merchant` | تطبيق التاجر WPF، .NET 10 |
+| `apps/desktop/Maqtoop.Admin` | تطبيق الإدارة WPF، .NET 10 |
+| `apps/desktop/Maqtoop.Merchant` | تطبيق التاجر WPF، .NET 10 |
 | `apps/desktop/shared` | مكونات WPF المشتركة، التنقل والنصوص والصور والأزرار والإدخال الأصلي |
 | `scripts/design` | استخراج الأصل الخاص، إضافة متطلبات الخطة، والتحقق من تغطية الشاشات |
 
 لا WebView في التطبيقات. يستخدم المصدر الأصلي فقط وقت استخراج التصميم بأداة المتصفح. النصوص تبقى نصوصًا أصلية، والصور تبقى أصول صور؛ لا تستخدم لقطات شاشة كاملة كواجهة.
 
-نتائج الفحص وأوامره وحدود القبول في [تقرير 2 ديسمبر](../verification/NATIVE_INTERFACES_2026-12-02.md). على هذا الجهاز يمكن تحديد SDK المستقل عند التشغيل: `./apps/desktop/Start-Maqtoop.ps1 -Role admin -DotnetPath C:/tmp/maqtoop-dotnet/dotnet.exe`، أو `-Role merchant`.
+يوثّق [تقرير 2 ديسمبر](../verification/NATIVE_INTERFACES_2026-12-02.md) النسخة المرجعية. لأوامر الفرع الحالي وفحص Windows مع الخادم، اتبع [قبول مرشح Windows](../demo/ACCEPTANCE.md#إعادة-التحقق-من-مرشح-windows).
 
 ## تغطية المرجع
 
@@ -84,8 +84,8 @@ python scripts/design/test_manifest.py
 ## التشغيل
 
 ```powershell
-dotnet run --project apps/desktop/admin/Maqtoop.Admin.csproj
-dotnet run --project apps/desktop/merchant/Maqtoop.Merchant.csproj
+./scripts/dev/start-desktop.ps1 -App admin
+./scripts/dev/start-desktop.ps1 -App merchant
 ```
 
 مع Flutter 3.50.1 المطابق للمستودع، من مجلد التطبيق:

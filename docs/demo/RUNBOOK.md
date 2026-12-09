@@ -38,7 +38,7 @@
 1. شغّل الخادم (يطبق الترحيلات `001`..`014` بصورة ذرية ويعمل بالمنفذ المحدد):
    ```powershell
    $env:MAQTOOP_DEMO_CONFIG = "C:\maqtoop-private\demo-config.json"
-   node E:\maqtoop-demo\backend\demo-server.mjs
+   node backend/demo-server.mjs
    ```
 2. تحقّق من صحة الخدمة والقاعدة:
    - `GET http://127.0.0.1:3000/healthz` -> `200 {"status":"ok"}`
