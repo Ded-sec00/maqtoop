@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Media;
 
@@ -31,7 +32,7 @@ public sealed partial class InterfaceWindow
         public ImageSource? Icon {get;init;}
         public double IconWidth {get;init;}
         public Thickness IconMargin {get;init;}=new(0);
-        public HorizontalAlignment Alignment {get;init;}=HorizontalAlignment.Right;
+        public HorizontalAlignment Alignment {get;init;}=HorizontalAlignment.Left;
     }
     public sealed record ReferenceRowAction(int Id,string Label,ReferenceRow Row,ImageSource? Icon)
     {
@@ -85,7 +86,9 @@ public sealed partial class InterfaceWindow
     ReferenceCell OriginalCell(JsonElement style)
     {
         var chip=style.GetProperty("chip").GetBoolean();var icon=Text(style,"icon");var color=ColorBrush(Text(style,"color"));
-        return new ReferenceCell {Foreground=color,Background=ColorBrush(Text(style,"background")),Size=Number(style,"fontSize"),Weight=FontWeight.FromOpenTypeWeight((int)Number(style,"weight")),LineHeight=Number(style,"lineHeight")>0?Number(style,"lineHeight"):double.NaN,Padding=chip?new Thickness(Number(style,"padX"),Number(style,"padY"),Number(style,"padX"),Number(style,"padY")):new Thickness(0),Radius=new CornerRadius(chip?99:0),Icon=icon!=""?ReferenceIcon(icon,color):null,IconWidth=Number(style,"iconWidth"),IconMargin=icon!=""?new Thickness(0,0,Number(style,"gap"),0):new Thickness(0),Alignment=style.TryGetProperty("align",out var align)&&align.GetString()=="left"?HorizontalAlignment.Left:HorizontalAlignment.Right};
+        // The DataGrid inherits RTL, so a WPF Left alignment is the physical right edge.
+        var alignment = Text(style, "align") == "left" ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        return new ReferenceCell {Foreground=color,Background=ColorBrush(Text(style,"background")),Size=Number(style,"fontSize"),Weight=FontWeight.FromOpenTypeWeight((int)Number(style,"weight")),LineHeight=Number(style,"lineHeight")>0?Number(style,"lineHeight"):double.NaN,Padding=chip?new Thickness(Number(style,"padX"),Number(style,"padY"),Number(style,"padX"),Number(style,"padY")):new Thickness(0),Radius=new CornerRadius(chip?99:0),Icon=icon!=""?ReferenceIcon(icon,color):null,IconWidth=Number(style,"iconWidth"),IconMargin=icon!=""?new Thickness(0,0,Number(style,"gap"),0):new Thickness(0),Alignment=alignment};
     }
     void BeginReferenceScreen(JsonElement screen)
     {
@@ -169,25 +172,21 @@ public sealed partial class InterfaceWindow
         {
             var bounds=Bounds(state.Layout.GetProperty("box"));
             var grid=new DataGrid {ItemsSource=state.Visible,AutoGenerateColumns=false,IsReadOnly=true,FontFamily=arabic,FontSize=10,
-                FlowDirection=FlowDirection.RightToLeft,Width=bounds.Width,Height=bounds.Height,EnableRowVirtualization=true};
+                FlowDirection=FlowDirection.RightToLeft,Width=bounds.Width,Height=bounds.Height,EnableRowVirtualization=true,
+                AlternatingRowBackground=Brushes.White};
             ScrollViewer.SetHorizontalScrollBarVisibility(grid,ScrollBarVisibility.Disabled);
             if(state.Layout.TryGetProperty("headerHeight",out var headerHeight))grid.ColumnHeaderHeight=headerHeight.GetDouble();
             var originalRows=state.Layout.GetProperty("rows");
             ScrollViewer.SetVerticalScrollBarVisibility(grid,state.All.Count<=DesktopPageSize && originalRows.GetArrayLength()<=DesktopPageSize?ScrollBarVisibility.Hidden:ScrollBarVisibility.Auto);
             if(originalRows.GetArrayLength()>0&&originalRows[0].TryGetProperty("height",out var rowHeight))
             {
-                var fitHeight=(bounds.Height-grid.ColumnHeaderHeight-4)/originalRows.GetArrayLength();
-                grid.RowHeight=Math.Max(18,Math.Min(fitHeight,rowHeight.GetDouble())-1);
+                grid.RowHeight=rowHeight.GetDouble();
             }
             var columnWidth=new DataGridLength(Math.Max(35,(bounds.Width-18)/state.Columns.Length));
             double[]? scaledWidths=null;
             if(state.Layout.TryGetProperty("columnWidths",out var rawWidths) && rawWidths.GetArrayLength()==state.Columns.Length)
             {
-                var arr=rawWidths.EnumerateArray().Select(w=>Math.Max(20,w.GetDouble())).ToArray();
-                var sum=arr.Sum();
-                var target=Math.Max(100,bounds.Width-2);
-                var scale=sum>target?target/sum:1.0;
-                scaledWidths=arr.Select(w=>Math.Max(20,w*scale-0.4)).ToArray();
+                scaledWidths=rawWidths.EnumerateArray().Select(w=>w.GetDouble()).ToArray();
             }
             DataGridLength ColumnWidth(int index) => scaledWidths!=null
                 ? new DataGridLength(scaledWidths[index]) : columnWidth;
@@ -222,6 +221,7 @@ public sealed partial class InterfaceWindow
                     var actionCell=new FrameworkElementFactory(typeof(StackPanel));
                     actionCell.SetValue(StackPanel.OrientationProperty,Orientation.Horizontal);
                     actionCell.SetValue(FrameworkElement.VerticalAlignmentProperty,VerticalAlignment.Center);
+                    actionCell.SetValue(FrameworkElement.HorizontalAlignmentProperty,HorizontalAlignment.Right);
                     actionCell.AppendChild(actions);
                     var fallback=new FrameworkElementFactory(typeof(TextBlock));
                     fallback.SetBinding(TextBlock.TextProperty,new Binding($"Cells[{index}]"));
@@ -245,6 +245,12 @@ public sealed partial class InterfaceWindow
                     host.SetValue(ContentControl.ContentTemplateProperty,new DataTemplate {VisualTree=border});
                     grid.Columns.Add(new DataGridTemplateColumn {Header=state.Columns[index],CellTemplate=new DataTemplate{VisualTree=host},Width=ColumnWidth(index),CanUserSort=true,SortMemberPath=$"Cells[{index}]"});
                 }
+            }
+            if (TryFindResource(typeof(DataGridColumnHeader)) is Style headerStyle)
+            {
+                var lastHeaderStyle = new Style(typeof(DataGridColumnHeader), headerStyle);
+                lastHeaderStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Right));
+                grid.Columns[^1].HeaderStyle = lastHeaderStyle;
             }
             grid.SelectionChanged+=(_,_)=>{
                 if(grid.SelectedItem is ReferenceRow row)

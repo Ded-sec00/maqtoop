@@ -18,15 +18,26 @@ public sealed partial class InterfaceWindow
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Maqtoop", role, "api-url.txt");
 
-    public static Uri StartupApiAddress(string role)
+    internal static InterfaceWindow OpenSignIn(string role)
     {
         var preference = ApiAddressPreference(role);
         var packaged = Path.Combine(AppContext.BaseDirectory, "api-url.txt");
-        var value = Environment.GetEnvironmentVariable("MAQTOOP_API_URL")
-            ?? (File.Exists(preference) ? File.ReadAllText(preference) : null)
-            ?? (File.Exists(packaged) ? File.ReadAllText(packaged) : null)
-            ?? "http://127.0.0.1:3000";
-        return new Uri(value.Trim(), UriKind.Absolute);
+        var localAddress = new Uri("http://127.0.0.1:3000");
+        string? value = "";
+        try
+        {
+            value = Environment.GetEnvironmentVariable("MAQTOOP_API_URL")
+                ?? (File.Exists(preference) ? File.ReadAllText(preference) : null)
+                ?? (File.Exists(packaged) ? File.ReadAllText(packaged) : null);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        if (value == null) return new InterfaceWindow(role, localAddress);
+        if (Uri.TryCreate(value.Trim(), UriKind.Absolute, out var address) && CatalogApi.IsSupportedBaseUri(address))
+            return new InterfaceWindow(role, address);
+        var window = new InterfaceWindow(role, localAddress);
+        window.signIn?.SetMessage("تحقق من عنوان الخادم من إعداد الاتصال.");
+        return window;
     }
 
     readonly bool liveMode;
@@ -128,9 +139,8 @@ public sealed partial class InterfaceWindow
             ConfigureLiveApi(apiUri ?? new Uri("http://127.0.0.1:3000"));
             livePrivacyCover = BuildPrivacyCover();
             host.Children.Add(livePrivacyCover);
-            var logo = BitmapDecoder.Create(new Uri(Path.Combine(assets, "media", "brand.ico")),
-                BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames.MaxBy(frame => frame.PixelWidth)!;
-            signIn = new SignInView(role, logo, SignInFromFormAsync, ShowLiveServerDialogAsync);
+            signIn = new SignInView(role, ReferenceIcon("i-eye", ColorBrush("#5b6069")),
+                SignInFromFormAsync, ShowLiveServerDialogAsync);
             host.Children.Add(signIn);
             HookLiveWindowLifecycle();
             Content = host;
@@ -378,6 +388,32 @@ public sealed partial class InterfaceWindow
         return text;
     }
 
+    bool HasLiveWorkspace(string id) =>
+#if ADMIN
+        id is "A01" or "A02" or "A03" or "A06" or "A07" or "A08" or "A09" or "A11" or "A37" or "A46" or "A48";
+#else
+        id is "M16" or "M17" or "M18" or "M20" or "M22" or "M24" or "M26" or "M31" or "M37" or "M39";
+#endif
+
+    void RenderUnavailableWorkspace()
+    {
+        var panel = new Border
+        {
+            Width = 520, Padding = new Thickness(18, 14, 18, 14),
+            Background = Brushes.White, BorderThickness = new Thickness(1),
+            BorderBrush = ColorBrush("#e4e6eb"), CornerRadius = new CornerRadius(10),
+            FlowDirection = FlowDirection.RightToLeft,
+            Child = new TextBlock
+            {
+                Text = "لا توجد بيانات مسجلة بعد. هذه الشاشة بانتظار الربط.", Foreground = ColorBrush("#5b6069"),
+                TextWrapping = TextWrapping.Wrap, FontSize = 14
+            }
+        };
+        Canvas.SetTop(panel, 155);
+        Canvas.SetLeft(panel, 380);
+        canvas.Children.Add(panel);
+    }
+
 #if ADMIN
     static bool IsReviewDisplayField(string label) => label is
         "سعر التاجر" or "سعر العرض للعميل" or "المتغير" or "الوصف" or "سبب الرفض" or "ملاحظة للتاجر";
@@ -555,7 +591,12 @@ public sealed partial class InterfaceWindow
             Margin = new Thickness(0, 0, 0, 12)
         });
         body.Children.Add(new TextBlock { Text = "عنوان الخادم (HTTPS أو خادم محلي للتجربة):" });
-        var urlBox = new TextBox { Text = liveApi.BaseUri.ToString(), FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 6, 0, 12), Padding = new Thickness(8, 6, 8, 6) };
+        var urlBox = new TextBox
+        {
+            Text = liveApi.BaseUri.ToString(), FlowDirection = FlowDirection.LeftToRight,
+            Margin = new Thickness(0, 6, 0, 12), Padding = new Thickness(8, 6, 8, 6),
+            BorderThickness = new Thickness(1), BorderBrush = ColorBrush("#d9dde5")
+        };
         body.Children.Add(urlBox);
         var statusText = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ColorBrush("#ab142a"), Margin = new Thickness(0, 0, 0, 10) };
         body.Children.Add(statusText);

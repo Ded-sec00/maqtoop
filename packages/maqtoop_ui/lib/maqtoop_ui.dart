@@ -798,6 +798,8 @@ class NativeScreen extends StatelessWidget {
         );
       case 'text':
         final size = (n['size'] as num).toDouble();
+        final lineHeight = (n['lineHeight'] as num).toDouble();
+        final singleLine = h < lineHeight * 1.6;
         child = OverflowBox(
           alignment: Alignment.topRight,
           minHeight: 0,
@@ -806,7 +808,7 @@ class NativeScreen extends StatelessWidget {
             width: w + 1,
             child: Text(
               n['text'] as String,
-              maxLines: h < (n['lineHeight'] as num) * 1.6 ? 1 : null,
+              maxLines: singleLine ? 1 : null,
               textDirection: n['direction'] == 'ltr'
                   ? TextDirection.ltr
                   : TextDirection.rtl,
@@ -826,7 +828,7 @@ class NativeScreen extends StatelessWidget {
                 fontSize: size,
                 letterSpacing: 0,
                 wordSpacing: 0,
-                height: (n['lineHeight'] as num).toDouble() / size,
+                height: (singleLine ? h : lineHeight) / size,
                 color: parseColor(n['color']),
                 fontWeight: (n['weight'] as num) >= 600
                     ? FontWeight.w700

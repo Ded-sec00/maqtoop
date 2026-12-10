@@ -1,8 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maqtoop_customer/main.dart' as entry;
 import 'package:maqtoop_customer/src/api.dart';
 import 'package:maqtoop_customer/src/app.dart';
+import 'package:maqtoop_ui/maqtoop_ui.dart';
 
 void main() {
+  testWidgets('normal launch opens live customer sign-in', (tester) async {
+    entry.main();
+    await tester.pump();
+    expect(find.byType(CustomerLiveApp), findsOneWidget);
+    expect(find.byType(MaqtoopInterfaces), findsNothing);
+  });
+
   test('customer API refuses insecure remote HTTP endpoints', () {
     expect(
       () => validateMaqtoopServerUri('http://example.com'),

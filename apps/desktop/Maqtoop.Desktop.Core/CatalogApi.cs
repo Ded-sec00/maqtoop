@@ -8,10 +8,14 @@ public sealed class CatalogApi : ICatalogApi
 {
     private readonly HttpClient client;
     public Uri BaseUri { get; }
+    public static bool IsSupportedBaseUri(Uri? address) =>
+        address is { IsAbsoluteUri: true } && address.Host.Length != 0 && address.UserInfo.Length == 0 &&
+        address.Query.Length == 0 && address.Fragment.Length == 0 &&
+        (address.Scheme == "https" || (address.Scheme == "http" && address.IsLoopback));
+
     public CatalogApi(Uri baseUri)
     {
-        if (!baseUri.IsAbsoluteUri || string.IsNullOrEmpty(baseUri.Host) || baseUri.UserInfo.Length != 0 || baseUri.Query.Length != 0 || baseUri.Fragment.Length != 0 ||
-            (baseUri.Scheme != "https" && !(baseUri.Scheme == "http" && baseUri.IsLoopback)))
+        if (!IsSupportedBaseUri(baseUri))
             throw new ArgumentException("استخدم عنوان HTTPS صالحًا أو خادمًا محليًا.");
         BaseUri = baseUri;
         client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15), UseCookies = false })

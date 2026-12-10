@@ -56,7 +56,7 @@ public sealed partial class InterfaceWindow
             var text = new TextBox {Text=value,MaxLength=4000,AcceptsReturn=multiline,
                 TextWrapping=multiline?TextWrapping.Wrap:TextWrapping.NoWrap,Padding=new Thickness(6,1,6,1),
                 VerticalContentAlignment=multiline?VerticalAlignment.Top:VerticalAlignment.Center,
-                BorderThickness=new Thickness(0),Background=System.Windows.Media.Brushes.White};
+                BorderThickness=new Thickness(0),Background=System.Windows.Media.Brushes.Transparent};
             text.TextChanged += (_,_) => {
                 edits[key] = text.Text;
                 if(current=="M39" && label=="المبلغ")
@@ -68,7 +68,7 @@ public sealed partial class InterfaceWindow
             };
             input = text;
         }
-        input.FontFamily=arabic;input.FontSize=11;input.FlowDirection=FlowDirection.RightToLeft;
+        input.FontFamily=arabic;input.FontSize=10;input.FlowDirection=FlowDirection.RightToLeft;
         if((!liveMode || current!="M01") && (Disabled(node) || label is "الرسوم" or "إجمالي الخصم")) input.IsEnabled=false;
         AutomationProperties.SetName(input,label);
         return input;

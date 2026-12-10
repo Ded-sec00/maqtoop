@@ -23,6 +23,7 @@ public sealed partial class InterfaceWindow : Window
     readonly string assets = System.IO.Path.Combine(AppContext.BaseDirectory, "assets");
     readonly FontFamily arabic;
     readonly Dictionary<string, BitmapImage> imageCache = new();
+    readonly Dictionary<string, List<Rect>> referenceFieldValues = new(StringComparer.Ordinal);
     string current = "";
     readonly List<TrialRecord> records = new();
     readonly TextBlock activity = new() { VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(10,0,10,0) };
@@ -53,11 +54,35 @@ public sealed partial class InterfaceWindow : Window
         activity.Text=$"{id} · {screen.GetProperty("title").GetString()} · السجلات المحلية: {records.Count}";
         canvas.Width=screen.GetProperty("width").GetDouble();canvas.Height=screen.GetProperty("height").GetDouble();
         referenceViewport.Width=canvas.Width;referenceViewport.Height=canvas.Height-30;
+        referenceFieldValues.Clear();
+        foreach (var field in screen.GetProperty("layers").EnumerateArray().Where(n => Text(n, "kind") == "field"))
+        {
+            var label = Text(field, "label");
+            if (!referenceFieldValues.TryGetValue(label, out var boxes))
+                referenceFieldValues[label] = boxes = new List<Rect>();
+            boxes.Add(Bounds(field.GetProperty("box")));
+        }
         BeginReferenceScreen(screen);
-        MountReferenceTables(screen);
-        ApplyLiveTableOverride(screen);
-        foreach(var node in screen.GetProperty("layers").EnumerateArray())AddLayer(node);
-        RenderLiveScreenOverlay();
+        if (!liveMode || HasLiveWorkspace(id))
+        {
+            MountReferenceTables(screen);
+            ApplyLiveTableOverride(screen);
+            foreach (var node in screen.GetProperty("layers").EnumerateArray()) AddLayer(node);
+            RenderLiveScreenOverlay();
+        }
+        else
+        {
+            foreach (var node in screen.GetProperty("layers").EnumerateArray())
+            {
+                var bounds = Bounds(node.GetProperty("box"));
+                if (bounds.Left >= 926 || bounds.Bottom <= 68 ||
+                    (bounds.Top < 60 && Text(node, "type") == "rect") ||
+                    (Text(node, "type") == "text" && Text(node, "text") == Text(screen, "title")) ||
+                    (id == "A12" && Text(node, "type") == "action" && Text(node, "label") == "حفظ حساب التاجر"))
+                    AddLayer(node);
+            }
+            RenderUnavailableWorkspace();
+        }
 #if ADMIN
         if (liveMode && current == "A01")
         {
@@ -71,13 +96,16 @@ public sealed partial class InterfaceWindow : Window
             Canvas.SetTop(loginHint, 145);
             canvas.Children.Add(loginHint);
         }
-        if(current=="A48")MountInternalChat();
-        else MountAdminSupplementActions();
-        MountAdminUploads();
+        if (!liveMode || HasLiveWorkspace(id))
+        {
+            if(current=="A48")MountInternalChat();
+            else MountAdminSupplementActions();
+            MountAdminUploads();
+        }
 #endif
 #if !ADMIN
         RestoreMerchantFilters();
-        MountMerchantImport();
+        if (!liveMode || HasLiveWorkspace(id)) MountMerchantImport();
 #else
         ApplyDesktopFilters();
 #endif
@@ -272,15 +300,11 @@ public sealed partial class InterfaceWindow : Window
                 break;
             case "text":
                 var displayText=Text(n,"text");
+                var center = new Point(b[0] + b[2] / 2, b[1] + b[3] / 2);
+                if (referenceFieldValues.TryGetValue(displayText, out var fields) && fields.Any(box => box.Contains(center)))
+                    return;
                 var livePageLabel = liveMode && (current is "A08" or "M20") &&
                     activeTables.Count > 0 && displayText.Contains("سجلًا") && displayText.Contains(" من ");
-#if ADMIN
-                if (liveMode && current == "A09" && screens.First(s => Text(s, "id") == current)
-                    .GetProperty("layers").EnumerateArray().Any(field =>
-                        IsReviewDisplayField(Text(field, "fieldLabel")) && Text(field, "label") == displayText &&
-                        Bounds(field.GetProperty("box")).Contains(b[0], b[1])))
-                    return;
-#endif
                 if (liveMode)
                 {
                     var scrubbed = LiveScrubText(n, displayText, b);
@@ -317,7 +341,8 @@ public sealed partial class InterfaceWindow : Window
                     Foreground=ColorBrush(Text(n,"color")),FontWeight=Number(n,"weight")>=600?FontWeights.Bold:FontWeights.Normal,
                     FlowDirection=isRtl?FlowDirection.RightToLeft:FlowDirection.LeftToRight,
                     TextAlignment=isCenter?TextAlignment.Center:isRtl?TextAlignment.Right:TextAlignment.Left,
-                    TextWrapping=noWrap ? TextWrapping.NoWrap : TextWrapping.Wrap, LineHeight=Math.Max(1,Number(n,"lineHeight")),LineStackingStrategy=LineStackingStrategy.BlockLineHeight,
+                    TextWrapping=noWrap ? TextWrapping.NoWrap : TextWrapping.Wrap,
+                    LineHeight=noWrap ? b[3] : Math.Max(1,Number(n,"lineHeight")),LineStackingStrategy=LineStackingStrategy.BlockLineHeight,
                     IsHitTestVisible=false };
                 if (livePageLabel)
                 {
@@ -366,7 +391,9 @@ public sealed partial class InterfaceWindow : Window
 #else
                     var initialText=edits.GetValueOrDefault(key,(liveMode && !isSearch)?"":placeholder);
 #endif
-                    var input=new TextBox {Text=initialText,FontFamily=arabic,FontSize=11,Padding=new Thickness(5,2,5,2),BorderThickness=new Thickness(0),Background=Brushes.White,FlowDirection=FlowDirection.RightToLeft,
+                    var input=new TextBox {Text=initialText,FontFamily=arabic,FontSize=isSearch ? 9 : 10,
+                        Foreground=ColorBrush(isSearch ? "#6b7280" : "#171a20"),Padding=new Thickness(7,0,7,0),
+                        BorderThickness=new Thickness(0),Background=Brushes.Transparent,FlowDirection=FlowDirection.RightToLeft,
                         ToolTip=placeholder,VerticalContentAlignment=VerticalAlignment.Center,
                         IsEnabled=(liveMode && current is "A01" or "M01") || !node.TryGetProperty("disabled",out var fieldDisabled) || !fieldDisabled.GetBoolean()};
                     input.MaxLength=4000;
