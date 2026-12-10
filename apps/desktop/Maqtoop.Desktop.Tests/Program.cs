@@ -14,7 +14,7 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if(args.Length>0 && (args.Length!=1 || args[0] is not ("--sign-in-ui" or "--state-only" or "--native-only" or "--handover-phase1" or "--handover-phase2")))return 2;
+        if(args.Length>0 && (args.Length!=1 || args[0] is not ("--sign-in-ui" or "--state-only" or "--native-only" or "--handover-phase1" or "--handover-phase2" or "--local-demo-bootstrap")))return 2;
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source=new Uri("/Maqtoop.Desktop.UI;component/Theme.xaml",UriKind.Relative) });
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
@@ -24,6 +24,7 @@ internal static class Program
                 else if (args is ["--native-only"]) await LiveTests.RunNative();
                 else if (args is ["--handover-phase1"]) await HandoverCycleTests.RunPhase1();
                 else if (args is ["--handover-phase2"]) await HandoverCycleTests.RunPhase2();
+                else if (args is ["--local-demo-bootstrap"]) await HandoverCycleTests.RunLocalDemoBootstrap();
                 else {
                     await StateTests.Run();
                     await MerchantWarrantyTests.Run();

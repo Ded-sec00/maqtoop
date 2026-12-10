@@ -13,12 +13,12 @@ public sealed class CatalogApi : ICatalogApi
         address.Query.Length == 0 && address.Fragment.Length == 0 &&
         (address.Scheme == "https" || (address.Scheme == "http" && address.IsLoopback));
 
-    public CatalogApi(Uri baseUri)
+    public CatalogApi(Uri baseUri, bool useProxy = true)
     {
         if (!IsSupportedBaseUri(baseUri))
             throw new ArgumentException("استخدم عنوان HTTPS صالحًا أو خادمًا محليًا.");
         BaseUri = baseUri;
-        client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15), UseCookies = false })
+        client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, ConnectTimeout = TimeSpan.FromSeconds(15), UseCookies = false, UseProxy = useProxy })
         { Timeout = Timeout.InfiniteTimeSpan };
     }
     private Uri Address(IEnumerable<string> path, Dictionary<string, string?>? query)

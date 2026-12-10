@@ -25,6 +25,56 @@ internal static class HandoverCycleTests
 
     static string S(JsonObject cfg, string key) => cfg[key]!.GetValue<string>();
 
+    internal static async Task RunLocalDemoBootstrap()
+    {
+        var cfg = Config();
+        await Test("local-demo-creates-first-admin-from-native-window", "http", async () =>
+        {
+            var assembly = typeof(Maqtoop.Admin.App).Assembly;
+            var runtimeType = assembly.GetType("Maqtoop.Desktop.LocalDemoRuntime", throwOnError: true)!;
+            var runtime = Activator.CreateInstance(runtimeType,
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                null, [S(cfg, "runtimeDirectory")], null)!;
+            const System.Reflection.BindingFlags methods = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var prepare = runtimeType.GetMethod("EnsureRunningAsync", methods)!
+                .CreateDelegate<Func<CancellationToken, Task<bool>>>(runtime);
+            var create = runtimeType.GetMethod("CreateAdminAsync", methods)!
+                .CreateDelegate<Func<string, string, Task<string?>>>(runtime);
+            var setupType = assembly.GetType("Maqtoop.Desktop.LocalDemoSetupWindow", throwOnError: true)!;
+            var dialog = (Window)Activator.CreateInstance(setupType, new FontFamily("Segoe UI"), prepare, create)!;
+            Exception? failure = null;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+            using var registration = deadline.Token.Register(() => dialog.Dispatcher.InvokeAsync(() =>
+            {
+                if (dialog.IsVisible) dialog.Close();
+            }));
+            _ = dialog.Dispatcher.InvokeAsync(async () =>
+            {
+                try
+                {
+                    var account = (TextBox)dialog.FindName("Account");
+                    while (!account.IsVisible) await Task.Delay(40, deadline.Token);
+                    CaptureDpis(dialog, S(cfg, "captureDir"), "local-demo-first-admin", 96);
+                    account.Text = S(cfg, "adminLogin");
+                    ((PasswordBox)dialog.FindName("Password")).Password = S(cfg, "adminPassword");
+                    ((PasswordBox)dialog.FindName("Confirmation")).Password = S(cfg, "adminPassword");
+                    ((Button)dialog.FindName("Submit")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }
+                catch (Exception error)
+                {
+                    failure = error;
+                    if (dialog.IsVisible) dialog.Close();
+                }
+            });
+            var accepted = dialog.ShowDialog();
+            if (failure != null) throw failure;
+            Check(accepted == true);
+            using var api = new CatalogApi(new Uri(S(cfg, "apiUrl")), useProxy: false);
+            var session = await api.LoginAsync(S(cfg, "adminLogin"), S(cfg, "adminPassword"));
+            Check(session.Role == "admin");
+        });
+    }
+
     internal static void CaptureDpis(Window window, string captureDir, string baseName, params int[] dpis)
     {
         window.UpdateLayout();

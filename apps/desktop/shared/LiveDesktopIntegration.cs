@@ -40,7 +40,11 @@ public sealed partial class InterfaceWindow
         return window;
     }
 
+    internal static InterfaceWindow OpenLocalDemoSignIn(string role) =>
+        new(role, startLive: true, apiUri: LocalDemoRuntime.ServiceUri, localDemoMode: true);
+
     readonly bool liveMode;
+    readonly bool localDemoMode;
     CatalogApi? liveApi;
     SessionGuard? liveGuard;
     readonly ScrollViewer liveScrollViewer = new();
@@ -80,10 +84,11 @@ public sealed partial class InterfaceWindow
     {
     }
 
-    InterfaceWindow(string role, bool startLive, Uri? apiUri)
+    InterfaceWindow(string role, bool startLive, Uri? apiUri, bool localDemoMode = false)
     {
         this.role = role;
         liveMode = startLive;
+        this.localDemoMode = localDemoMode;
         var manifest = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(assets, "screens.json")));
         screens = manifest.RootElement.GetProperty("screens").EnumerateArray()
             .Where(s => s.GetProperty("role").GetString() == role && s.GetProperty("platform").GetString() == "windows")
@@ -140,7 +145,7 @@ public sealed partial class InterfaceWindow
             livePrivacyCover = BuildPrivacyCover();
             host.Children.Add(livePrivacyCover);
             signIn = new SignInView(role, ReferenceIcon("i-eye", ColorBrush("#5b6069")),
-                SignInFromFormAsync, ShowLiveServerDialogAsync);
+                SignInFromFormAsync, localDemoMode ? null : ShowLiveServerDialogAsync);
             host.Children.Add(signIn);
             HookLiveWindowLifecycle();
             Content = host;
@@ -181,7 +186,7 @@ public sealed partial class InterfaceWindow
     {
         liveGuard?.Dispose();
         liveApi?.Dispose();
-        liveApi = new CatalogApi(apiUri);
+        liveApi = new CatalogApi(apiUri, useProxy: !localDemoMode);
         liveGuard = new SessionGuard(liveApi, role);
         liveGuard.Changed += (_, _) => Dispatcher.Invoke(() =>
         {
@@ -580,7 +585,7 @@ public sealed partial class InterfaceWindow
 
     async Task ShowLiveServerDialogAsync()
     {
-        if (liveApi == null) return;
+        if (liveApi == null || localDemoMode) return;
         var ready = await liveApi.ReadyAsync();
         var body = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
         body.Children.Add(new TextBlock

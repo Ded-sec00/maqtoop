@@ -33,7 +33,7 @@ jobs:
           $output = & dotnet apps/desktop/Maqtoop.Desktop.Tests/bin/Release/net10.0-windows/Maqtoop.Desktop.Tests.dll --sign-in-ui
           if ($LASTEXITCODE -ne 0) { throw "Windows sign-in tests failed: $output" }
           $report = $output | ConvertFrom-Json
-          $required = @('admin-sign-in-layout-and-validation', 'merchant-sign-in-layout-and-validation', 'invalid-startup-address-keeps-sign-in-available')
+          $required = @('admin-sign-in-layout-and-validation', 'merchant-sign-in-layout-and-validation', 'invalid-startup-address-keeps-sign-in-available', 'local-demo-first-admin-confirms-password-before-creation')
           if ($report.completed -ne $true -or $report.failed -ne 0 -or $report.skipped -ne 0 -or
               $report.configuration -ne 'Release' -or $report.count -ne $required.Count -or
               $report.tests.Count -ne $required.Count -or
