@@ -14,6 +14,57 @@ function canonical(v) {
 }
 
 const badInput = () => new AuthError(400, 'INVALID_INPUT', 'بيانات الطلب غير صحيحة');
+const guarantorLabels = {
+  manufacturer: 'الشركة المصنّعة', agent: 'الوكيل المعتمد', supplier: 'المورد المعتمد', other: 'الجهة المعتمدة',
+};
+const publicWarranty = ({guarantorName, agreementRef, ...fields}) => ({
+  ...fields, guarantorName: guarantorLabels[fields.guarantorKind] ?? 'الجهة المعتمدة',
+});
+
+export async function customerWarrantyOrders(client, orders, tokenHash) {
+  const cards = orders.flatMap(order => order.warrantyCards ?? []);
+  if (!cards.length) return orders;
+  const {rows:[{body:details}]} = await client.query(
+    'select purchase_api.warranty_details($1,$2::uuid[]) as body',
+    [tokenHash, cards.map(card => card.cardId)]
+  );
+  return orders.map(order => ({
+    ...order, warrantyCards: (order.warrantyCards ?? []).map(card => publicWarranty({
+      ...card, ...details[card.cardId],
+    })),
+  }));
+}
+
+const acceptance = new Map([
+  ['/v1/admin/acceptance/road-distance', ['distance/verify', ['addressId','branchId','roadKm','evidenceRef']]],
+  ['/v1/admin/acceptance/offer-evidence', ['offer/verify', ['offerId','merchantRegisteredAt','offerListedAt','completedOrders','evidenceRef'], ['reliabilityPercent','courierRoadKm']]],
+  ['/v1/admin/acceptance/warranty-policy', ['warranty/start-policy', ['submissionId','revision','optionIndex','startEvent','serialRequired']]],
+  ['/v1/admin/acceptance/warranty-unit', ['warranty/unit', ['cardId','evidenceRef'], ['serialNumber','verifyActivation']]],
+  ['/v1/customer/warranty-claims', ['claim/open', ['cardId','description']]],
+]);
+
+function validateAcceptance(body, required, optional = []) {
+  if (required.some(key => !Object.hasOwn(body,key)) ||
+      Object.keys(body).some(key => !required.includes(key) && !optional.includes(key))) throw badInput();
+  for (const name of ['addressId','branchId','offerId']) {
+    if (name in body && (typeof body[name] !== 'string' || !digits.test(body[name]))) throw badInput();
+  }
+  for (const name of ['submissionId','cardId']) {
+    if (name in body && (typeof body[name] !== 'string' || !uuid.test(body[name]))) throw badInput();
+  }
+  for (const name of ['evidenceRef','description','serialNumber','merchantRegisteredAt','offerListedAt','startEvent']) {
+    if (name in body && typeof body[name] !== 'string') throw badInput();
+  }
+  for (const name of ['revision','optionIndex','completedOrders']) {
+    if (name in body && (!Number.isInteger(body[name]) || body[name] < 0 || body[name] > 2147483647)) throw badInput();
+  }
+  for (const name of ['roadKm','reliabilityPercent','courierRoadKm']) {
+    if (name in body && (typeof body[name] !== 'number' || !Number.isFinite(body[name]) || body[name] < 0)) throw badInput();
+  }
+  for (const name of ['serialRequired','verifyActivation']) {
+    if (name in body && typeof body[name] !== 'boolean') throw badInput();
+  }
+}
 
 function routeDemo(method, pathname) {
   const routes = [
@@ -64,7 +115,10 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins }) {
 
   return async function handleDemoRoutes(request, response, { requestId, readBody }) {
     const url = new URL(request.url, 'http://localhost');
-    const route = routeDemo(request.method, url.pathname);
+    const acceptanceRoute = request.method === 'POST' ? acceptance.get(url.pathname) : null;
+    const route = acceptanceRoute
+      ? {mode:'write', op:acceptanceRoute[0], params:{}}
+      : routeDemo(request.method, url.pathname);
     if (!route) return null;
 
     if (url.search) throw badInput();
@@ -87,6 +141,8 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins }) {
       }
       try { body = JSON.parse(raw.toString('utf8')); } catch { throw badInput(); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw badInput();
+      if (acceptanceRoute) validateAcceptance(body, acceptanceRoute[1], acceptanceRoute[2]);
+      if (route.op === 'customer/address-create' && Object.keys(body).some(key => !['city','label'].includes(key))) throw badInput();
     } else if (raw.length) {
       throw badInput();
     }
@@ -107,17 +163,30 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins }) {
       if (route.mode === 'write') {
         const fp = hash(canonical(data));
         const res = await client.query(
-          'select * from purchase_api.demo_ops_write($1,$2::jsonb,$3,$4,$5)',
+          acceptanceRoute ? 'select * from purchase_api.acceptance_write($1,$2::jsonb,$3,$4,$5)'
+            : 'select * from purchase_api.demo_ops_write($1,$2::jsonb,$3,$4,$5)',
           [route.op, JSON.stringify(data), tokenHash, key, fp]
         );
         status = res.rows[0].status;
         resultBody = res.rows[0].body;
       } else {
+        const catalogRead = ['customer/catalog', 'customer/media'].includes(route.op);
         const res = await client.query(
-          'select purchase_api.demo_ops_read($1,$2::jsonb,$3) as body',
+          catalogRead ? 'select purchase_api.customer_catalog_read($1,$2::jsonb,$3) as body'
+            : 'select purchase_api.demo_ops_read($1,$2::jsonb,$3) as body',
           [route.op, JSON.stringify(data), tokenHash]
         );
         resultBody = res.rows[0].body;
+        if (route.op === 'customer/catalog') {
+          resultBody.items = resultBody.items.map(item => ({
+            ...item,
+            warrantyOptions: item.warrantyOptions.map(publicWarranty),
+          }));
+        } else if (route.op === 'customer/orders') {
+          resultBody.items = await customerWarrantyOrders(client, resultBody.items, tokenHash);
+        } else if (route.op === 'customer/addresses') {
+          resultBody.items = resultBody.items.map(({roadDistanceKm, ...address}) => address);
+        }
       }
       await client.query('commit');
       tx = false;

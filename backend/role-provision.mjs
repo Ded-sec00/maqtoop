@@ -10,6 +10,7 @@ export async function provisionRoles(db, database, passwords) {
       'branch_access_write(text,jsonb,text,text,text)', 'approve_catalog_warranty(jsonb,text,text,text)',
       'admin_demo_read(text,jsonb,text)', 'admin_demo_write(text,jsonb,text,text,text)',
       'demo_ops_read(text,jsonb,text)', 'demo_ops_write(text,jsonb,text,text,text)',
+      'acceptance_write(text,jsonb,text,text,text)',
     ]],
     ['mq_demo_merchant', 'merchant', [
       'account_read(text,jsonb,text)', 'account_write(text,jsonb,text)', 'account_credentials(text)',
@@ -22,6 +23,7 @@ export async function provisionRoles(db, database, passwords) {
       'account_read(text,jsonb,text)', 'account_write(text,jsonb,text)', 'account_credentials(text)',
       'catalog_read(text,jsonb,text)', 'http_read(text,jsonb,text)', 'http_execute(text,jsonb,text,text,text)',
       'demo_ops_read(text,jsonb,text)', 'demo_ops_write(text,jsonb,text,text,text)',
+      'acceptance_write(text,jsonb,text,text,text)', 'warranty_details(text,uuid[])', 'customer_catalog_read(text,jsonb,text)',
     ]],
     ['mq_demo_courier', 'courier', [
       'account_read(text,jsonb,text)', 'account_write(text,jsonb,text)', 'account_credentials(text)',

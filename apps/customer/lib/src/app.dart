@@ -13,15 +13,34 @@ const _defaultApiUrl = String.fromEnvironment(
 const _accentRed = Color(0xffe60022);
 const _bgColor = Color(0xfff6f6f8);
 
-class CustomerLiveApp extends StatefulWidget {
+class CustomerLiveApp extends StatelessWidget {
   const CustomerLiveApp({super.key, this.initialUrl});
   final String? initialUrl;
 
   @override
-  State<CustomerLiveApp> createState() => _CustomerLiveAppState();
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'مقطوب | العميل',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      fontFamily: 'packages/maqtoop_ui/Maqtoob',
+      scaffoldBackgroundColor: _bgColor,
+      colorScheme: ColorScheme.fromSeed(seedColor: _accentRed),
+      useMaterial3: true,
+    ),
+    builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+    home: _CustomerLiveHome(initialUrl: initialUrl),
+  );
 }
 
-class _CustomerLiveAppState extends State<CustomerLiveApp>
+class _CustomerLiveHome extends StatefulWidget {
+  const _CustomerLiveHome({required this.initialUrl});
+  final String? initialUrl;
+
+  @override
+  State<_CustomerLiveHome> createState() => _CustomerLiveAppState();
+}
+
+class _CustomerLiveAppState extends State<_CustomerLiveHome>
     with WidgetsBindingObserver {
   late CustomerApi _api;
   CustomerSession? _session;
@@ -181,7 +200,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
   }
 
   Future<void> _configureServerDialog() async {
-    final controller = TextEditingController(text: _api.baseUri.toString());
+    var address = _api.baseUri.toString();
     String? err;
     final next = await showDialog<Uri>(
       context: context,
@@ -193,8 +212,9 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
             children: [
               const Text('أدخل رابط HTTPS لخادم مقطوب التجريبي:'),
               const SizedBox(height: 10),
-              TextField(
-                controller: controller,
+              TextFormField(
+                initialValue: address,
+                onChanged: (value) => address = value,
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
                   labelText: 'Server URL',
@@ -212,7 +232,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
             FilledButton(
               onPressed: () {
                 try {
-                  final u = validateMaqtoopServerUri(controller.text);
+                  final u = validateMaqtoopServerUri(address);
                   Navigator.pop(context, u);
                 } on CustomerApiException catch (e) {
                   setDlg(() => err = e.message);
@@ -224,8 +244,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ),
       ),
     );
-    controller.dispose();
-    if (next != null) {
+    if (next != null && mounted) {
       setState(() {
         _api.updateBaseUri(next);
         _statusMessage = 'تم تحديث عنوان الخادم: $next';
@@ -307,9 +326,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                         .map(
                           (a) => DropdownMenuItem(
                             value: a.addressId,
-                            child: Text(
-                              '${a.label}${a.roadDistanceKm != null ? ' (${a.roadDistanceKm} كم)' : ' (بدون مسافة)'}',
-                            ),
+                            child: Text(a.label),
                           ),
                         )
                         .toList(),
@@ -337,11 +354,11 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                   const SizedBox(height: 16),
                   FilledButton(
                     style: FilledButton.styleFrom(backgroundColor: _accentRed),
-                    onPressed: () {
+                    onPressed: selectedOpt == null || item.publishedRevision < 1 ? null : () {
                       Navigator.pop(ctx);
                       _executeCheckoutFlow(
                         item: item,
-                        optionIndex: selectedOpt?.optionIndex,
+                        optionIndex: selectedOpt!.optionIndex,
                         addressId: selectedAddr.addressId,
                         paymentMethod: paymentMethod,
                       );
@@ -359,7 +376,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
 
   Future<void> _executeCheckoutFlow({
     required CatalogItem item,
-    int? optionIndex,
+    required int optionIndex,
     required String addressId,
     required String paymentMethod,
   }) async {
@@ -373,6 +390,8 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
       final quote = await _api.createQuote(
         s.token,
         skuId: item.skuId,
+        submissionId: item.submissionId,
+        publishedRevision: item.publishedRevision,
         deliveryAddressId: addressId,
         optionIndex: optionIndex,
         paymentMethod: paymentMethod,
@@ -425,8 +444,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
   Future<void> _addAddressDialog() async {
     final s = _session;
     if (s == null) return;
-    final labelCtrl = TextEditingController();
-    final distCtrl = TextEditingController(text: '3.5');
+    var label = '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -435,15 +453,11 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
-              controller: labelCtrl,
+              onChanged: (value) => label = value,
               decoration: const InputDecoration(labelText: 'الوصف (مثال: حدة - شارع ١٤)'),
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: distCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'المسافة بالكيلومتر (صنعاء)'),
-            ),
+            const Text('يتاح الدفع عند الاستلام بعد اعتماد مسافة الطريق من الإدارة.'),
           ],
         ),
         actions: [
@@ -452,32 +466,84 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ],
       ),
     );
-    if (ok == true && labelCtrl.text.trim().length >= 2) {
+    if (ok == true && label.trim().length >= 2) {
       try {
         await _api.createAddress(
           s.token,
-          label: labelCtrl.text,
-          roadDistanceKm: double.tryParse(distCtrl.text.trim()),
+          label: label,
         );
         await _refreshAll();
       } on CustomerApiException catch (e) {
         if (mounted) setState(() => _statusMessage = e.message);
       }
     }
-    labelCtrl.dispose();
-    distCtrl.dispose();
+  }
+
+  Future<void> _openWarrantyClaim(WarrantyCardInfo card) async {
+    final session = _session;
+    if (session == null) return;
+    var description = '';
+    var lastDescription = '';
+    var key = newIdempotencyKey('warranty-claim');
+    var submitting = false;
+    String? error;
+    final submitted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setDialog) => PopScope(
+          canPop: !submitting,
+          child: AlertDialog(
+            title: const Text('فتح مطالبة ضمان'),
+            content: TextField(
+              onChanged: (value) => description = value,
+              enabled: !submitting,
+              maxLines: 4,
+              maxLength: 1000,
+              decoration: InputDecoration(labelText: 'صف المشكلة', errorText: error),
+            ),
+            actions: [
+              TextButton(onPressed: submitting ? null : () => Navigator.pop(dialog), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: submitting ? null : () async {
+                  final input = description.trim();
+                  if (input.length < 10) {
+                    setDialog(() => error = 'اكتب وصفًا من ١٠ أحرف على الأقل.');
+                    return;
+                  }
+                  if (lastDescription.isNotEmpty && input != lastDescription) {
+                    key = newIdempotencyKey('warranty-claim');
+                  }
+                  lastDescription = input;
+                  setDialog(() { submitting = true; error = null; });
+                  try {
+                    await _api.openWarrantyClaim(session.token, cardId: card.cardId, description: input, key: key);
+                    if (dialog.mounted) Navigator.pop(dialog, true);
+                  } on CustomerApiException catch (exception) {
+                    if (dialog.mounted) setDialog(() { submitting = false; error = exception.message; });
+                  }
+                },
+                child: Text(submitting ? 'جارٍ الإرسال' : 'إرسال المطالبة'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (submitted == true && mounted) await _refreshAll();
   }
 
   Future<void> _tipCourierDialog(CustomerOrderSummary order) async {
     final s = _session;
     if (s == null) return;
-    final amtCtrl = TextEditingController(text: '500');
+    var amount = '500';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('إكرامية للمندوب · طلب #${order.orderId}'),
-        content: TextField(
-          controller: amtCtrl,
+        content: TextFormField(
+          initialValue: amount,
+          onChanged: (value) => amount = value,
           keyboardType: TextInputType.number,
           decoration: const InputDecoration(labelText: 'المبلغ بالريال اليمني'),
         ),
@@ -487,37 +553,20 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ],
       ),
     );
-    if (ok == true && amtCtrl.text.trim().isNotEmpty) {
+    if (ok == true && amount.trim().isNotEmpty) {
       try {
-        await _api.sendTip(s.token, order.orderId, amtCtrl.text.trim());
+        await _api.sendTip(s.token, order.orderId, amount.trim());
         await _refreshAll();
       } on CustomerApiException catch (e) {
         if (mounted) setState(() => _statusMessage = e.message);
       }
     }
-    amtCtrl.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'مقطوب | العميل',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        fontFamily: 'packages/maqtoop_ui/Maqtoob',
-        scaffoldBackgroundColor: _bgColor,
-        colorScheme: ColorScheme.fromSeed(seedColor: _accentRed),
-        useMaterial3: true,
-      ),
-      builder: (context, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child!),
-      home: _session == null
-          ? _buildLoginScreen()
-          : _privacyCovered
-              ? _buildPrivacyScreen()
-              : _buildMainShell(),
-    );
-  }
+  Widget build(BuildContext context) => _session == null
+      ? _buildLoginScreen()
+      : _privacyCovered ? _buildPrivacyScreen() : _buildMainShell();
 
   Widget _buildLoginScreen() => Scaffold(
     body: SafeArea(
@@ -738,10 +787,22 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('بطاقة الضمان: ${wc.serialNumber} (${wc.status == 'active' ? 'سارية' : 'صادرة'})',
+                        Text('بطاقة الضمان${wc.serialNumber.isEmpty ? '' : ': ${wc.serialNumber}'}',
                             style: const TextStyle(fontWeight: FontWeight.w600)),
                         Text('الضامن: ${wc.guarantorName} · المدة: ${wc.duration} ${wc.unit}'),
                         Text('التغطية: ${wc.coverage}'),
+                        if (wc.activationPending == 'awaiting_policy') const Text('بانتظار اعتماد سياسة بدء الضمان'),
+                        if (wc.activationPending == 'awaiting_serial') const Text('بانتظار توثيق الرقم التسلسلي'),
+                        if (wc.activationPending == 'awaiting_start_event') const Text('بانتظار تحقق حدث بدء الضمان'),
+                        if (wc.activatedAt case final start?) Text('بداية الضمان: ${MaterialLocalizations.of(context).formatMediumDate(start.toLocal())}'),
+                        if (wc.expiresAt case final end?) Text('انتهاء الضمان: ${MaterialLocalizations.of(context).formatMediumDate(end.toLocal())}'),
+                        if (wc.exclusions.isNotEmpty) Text('الاستثناءات: ${wc.exclusions}'),
+                        if (wc.claimProcedure.isNotEmpty) Text('إجراءات المطالبة: ${wc.claimProcedure}'),
+                        if (wc.replacementTerms.isNotEmpty) Text('شروط الاستبدال: ${wc.replacementTerms}'),
+                        for (final claim in wc.claims)
+                          Text('مطالبة ${claim.id} · ${claim.status == 'open' ? 'مفتوحة' : 'مغلقة'} · ${claim.description}'),
+                        if (wc.canOpenClaim)
+                          OutlinedButton(onPressed: () => _openWarrantyClaim(wc), child: const Text('فتح مطالبة ضمان')),
                       ],
                     ),
                   ),
@@ -779,7 +840,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ListTile(
           leading: const Icon(Icons.place),
           title: Text(a.label),
-          subtitle: Text('${a.city} · المسافة: ${a.roadDistanceKm ?? 'غير محددة'} كم'),
+          subtitle: Text(a.city),
         ),
       const Divider(height: 24),
       const Text('بطاقات الهدايا', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),

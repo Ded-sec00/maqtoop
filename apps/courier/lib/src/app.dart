@@ -10,15 +10,34 @@ const _defaultApiUrl = String.fromEnvironment(
 const _accentRed = Color(0xffe60022);
 const _bgColor = Color(0xfff6f6f8);
 
-class CourierLiveApp extends StatefulWidget {
+class CourierLiveApp extends StatelessWidget {
   const CourierLiveApp({super.key, this.initialUrl});
   final String? initialUrl;
 
   @override
-  State<CourierLiveApp> createState() => _CourierLiveAppState();
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'مقطوب | المندوب',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      fontFamily: 'packages/maqtoop_ui/Maqtoob',
+      scaffoldBackgroundColor: _bgColor,
+      colorScheme: ColorScheme.fromSeed(seedColor: _accentRed),
+      useMaterial3: true,
+    ),
+    builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
+    home: _CourierLiveHome(initialUrl: initialUrl),
+  );
 }
 
-class _CourierLiveAppState extends State<CourierLiveApp>
+class _CourierLiveHome extends StatefulWidget {
+  const _CourierLiveHome({required this.initialUrl});
+  final String? initialUrl;
+
+  @override
+  State<_CourierLiveHome> createState() => _CourierLiveAppState();
+}
+
+class _CourierLiveAppState extends State<_CourierLiveHome>
     with WidgetsBindingObserver {
   late CourierApi _api;
   CourierSession? _session;
@@ -155,15 +174,16 @@ class _CourierLiveAppState extends State<CourierLiveApp>
   }
 
   Future<void> _configureServerDialog() async {
-    final controller = TextEditingController(text: _api.baseUri.toString());
+    var address = _api.baseUri.toString();
     String? err;
     final next = await showDialog<Uri>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDlg) => AlertDialog(
           title: const Text('إعداد عنوان الخادم'),
-          content: TextField(
-            controller: controller,
+          content: TextFormField(
+            initialValue: address,
+            onChanged: (value) => address = value,
             textDirection: TextDirection.ltr,
             decoration: InputDecoration(
               labelText: 'Server URL (HTTPS)',
@@ -176,7 +196,7 @@ class _CourierLiveAppState extends State<CourierLiveApp>
             FilledButton(
               onPressed: () {
                 try {
-                  Navigator.pop(context, validateCourierServerUri(controller.text));
+                  Navigator.pop(context, validateCourierServerUri(address));
                 } on CourierApiException catch (e) {
                   setDlg(() => err = e.message);
                 }
@@ -187,8 +207,7 @@ class _CourierLiveAppState extends State<CourierLiveApp>
         ),
       ),
     );
-    controller.dispose();
-    if (next != null) {
+    if (next != null && mounted) {
       setState(() {
         _api.updateBaseUri(next);
         _statusMessage = 'تم تحديث عنوان الخادم: $next';
@@ -199,7 +218,7 @@ class _CourierLiveAppState extends State<CourierLiveApp>
   Future<void> _promptHandoff(CourierTask task, String kind) async {
     final s = _session;
     if (s == null) return;
-    final ctrl = TextEditingController();
+    var enteredProof = '';
     final title = kind == 'pickup'
         ? 'تأكيد الاستلام من الفرع (طلب #${task.orderId})'
         : 'تأكيد التسليم للعميل (طلب #${task.orderId})';
@@ -209,7 +228,7 @@ class _CourierLiveAppState extends State<CourierLiveApp>
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: TextField(
-          controller: ctrl,
+          onChanged: (value) => enteredProof = value,
           textDirection: TextDirection.ltr,
           decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
         ),
@@ -217,14 +236,13 @@ class _CourierLiveAppState extends State<CourierLiveApp>
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: _accentRed),
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            onPressed: () => Navigator.pop(ctx, enteredProof.trim()),
             child: const Text('تأكيد وإرسال'),
           ),
         ],
       ),
     );
-    ctrl.dispose();
-    if (proof == null || proof.trim().isEmpty) return;
+    if (!mounted || proof == null || proof.isEmpty) return;
 
     setState(() {
       _busy = true;
@@ -257,23 +275,9 @@ class _CourierLiveAppState extends State<CourierLiveApp>
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'مقطوب | المندوب',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      fontFamily: 'packages/maqtoop_ui/Maqtoob',
-      scaffoldBackgroundColor: _bgColor,
-      colorScheme: ColorScheme.fromSeed(seedColor: _accentRed),
-      useMaterial3: true,
-    ),
-    builder: (context, child) =>
-        Directionality(textDirection: TextDirection.rtl, child: child!),
-    home: _session == null
-        ? _buildLoginScreen()
-        : _privacyCovered
-            ? _buildPrivacyScreen()
-            : _buildMainShell(),
-  );
+  Widget build(BuildContext context) => _session == null
+      ? _buildLoginScreen()
+      : _privacyCovered ? _buildPrivacyScreen() : _buildMainShell();
 
   Widget _buildLoginScreen() => Scaffold(
     body: SafeArea(
