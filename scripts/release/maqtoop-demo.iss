@@ -21,9 +21,10 @@ DisableDirPage=yes
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64os
-ArchitecturesInstallIn64BitMode=x64os
-MinVersion=10.0.19045
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; Windows 10 Enterprise LTSC 2019, the oldest Windows target of this demo.
+MinVersion=10.0.17763
 UsePreviousLanguage=no
 LanguageDetectionMethod=none
 ShowLanguageDialog=yes
