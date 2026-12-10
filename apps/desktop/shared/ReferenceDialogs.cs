@@ -79,6 +79,7 @@ public sealed partial class InterfaceWindow
         });
 
         var panel = new DockPanel { LastChildFill = true, FlowDirection = FlowDirection.RightToLeft };
+        KeyboardNavigation.SetTabNavigation(panel, KeyboardNavigationMode.Cycle);
         var header = new Border
         {
             Background = ColorBrush("#fcfcfd"), BorderBrush = ColorBrush("#e7e8ec"),

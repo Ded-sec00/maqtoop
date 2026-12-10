@@ -1,9 +1,17 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:maqtoop_courier/main.dart' as entry;
 import 'package:maqtoop_courier/src/api.dart';
 import 'package:maqtoop_courier/src/app.dart';
 import 'package:maqtoop_ui/maqtoop_ui.dart';
 
 void main() {
+  testWidgets('normal launch opens live courier sign-in', (tester) async {
+    entry.main();
+    await tester.pump();
+    expect(find.byType(CourierLiveApp), findsOneWidget);
+    expect(find.byType(MaqtoopInterfaces), findsNothing);
+  });
+
   test('courier API refuses insecure remote HTTP endpoints', () {
     expect(
       () => validateCourierServerUri('http://courier.remote.example'),

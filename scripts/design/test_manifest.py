@@ -35,6 +35,27 @@ class ManifestTests(unittest.TestCase):
             if screen['platform']=='windows' and not screen.get('planExtension'):
                 self.assertTrue(all('nativeTableIndex' in node for node in screen['layers']),screen['id'])
 
+    def test_desktop_tables_preserve_reference_cell_appearance(self):
+        for screen in MANIFEST['screens']:
+            if screen['platform'] != 'windows' or screen.get('planExtension'):
+                continue
+            tables = screen[screen['role'] + 'Controls']['tables']
+            for index, table in enumerate(tables):
+                with self.subTest(screen=screen['id'], table=index):
+                    self.assertGreater(table.get('headerHeight', 0), 0)
+                    for row in table['rows']:
+                        self.assertGreater(row.get('height', 0), 0)
+                        self.assertEqual(len(row['styles']), len(row['cells']))
+                        for action in row['actions']:
+                            self.assertIn('appearance', action)
+
+    def test_desktop_dialogs_preserve_reference_shadows(self):
+        for name in ('A05', 'A23', 'A35', 'M19'):
+            screen = next(screen for screen in MANIFEST['screens'] if screen['id'] == name)
+            shadows = [node['shadow'] for node in screen['layers'] if 'shadow' in node]
+            self.assertEqual(len(shadows), 1, name)
+            self.assertGreater(shadows[0]['blur'], 0)
+
     def test_assets_local_and_present(self):
         for s in MANIFEST['screens']:
             for n in s['layers']:

@@ -25,7 +25,7 @@ internal static class HandoverCycleTests
 
     static string S(JsonObject cfg, string key) => cfg[key]!.GetValue<string>();
 
-    static void CaptureDpis(Window window, string captureDir, string baseName, params int[] dpis)
+    internal static void CaptureDpis(Window window, string captureDir, string baseName, params int[] dpis)
     {
         window.UpdateLayout();
         var w = Math.Max(1.0, window.ActualWidth);
@@ -167,6 +167,15 @@ internal static class HandoverCycleTests
             var emptyBanner = Descendants(adminProbe.Window).OfType<TextBlock>().Any(t => t.IsVisible && t.Text.Contains("لا توجد بيانات مسجلة بعد"));
             Check(emptyBanner);
             CaptureDpis(adminProbe.Window, captureDir, "admin-a15-empty", 96);
+            foreach (var (id, sample) in new[] { ("A05", "حساب موثق"), ("A23", "WD-120"), ("A35", "حساب التاجر المؤكد") })
+            {
+                adminProbe.Navigate(id);
+                adminProbe.Window.UpdateLayout();
+                Check(adminProbe.TableRows == 0);
+                Check(!Descendants(adminProbe.Window).OfType<TextBlock>().Any(t => t.IsVisible && t.Text.Contains(sample)));
+                Check(!Descendants(adminProbe.Window).OfType<TextBox>().Any(t => t.IsVisible && t.Text.Contains(sample)));
+                CaptureDpis(adminProbe.Window, captureDir, $"admin-{id.ToLowerInvariant()}-empty", 96);
+            }
         });
 
         string merchantId = "", branchId = "", merchantLogin = S(cfg, "merchantLogin"), merchantPass = S(cfg, "merchantPassword");
@@ -225,6 +234,12 @@ internal static class HandoverCycleTests
             Step = $"empty-merchant-table-count-{merchantProbe.ScreenId}-rows{merchantProbe.TableRows}-label-{emptyPage?.Text}";
             Check(merchantProbe.TableRows == 0);
             Check(emptyPage?.Text == "0 سجل");
+            merchantProbe.Navigate("M19");
+            merchantProbe.Window.UpdateLayout();
+            Check(!Descendants(merchantProbe.Window).OfType<TextBlock>().Any(t => t.IsVisible &&
+                (t.Text.Contains("بن يمني محمّص") || t.Text.Contains("B-10"))));
+            Check(!Descendants(merchantProbe.Window).OfType<TextBox>().Any(t => t.IsVisible && t.Text.Contains("B-10")));
+            CaptureDpis(merchantProbe.Window, captureDir, "merchant-m19-empty", 96);
             Step = "empty-merchant-editor";
             merchantProbe.Navigate("M37");
             merchantProbe.Window.UpdateLayout();

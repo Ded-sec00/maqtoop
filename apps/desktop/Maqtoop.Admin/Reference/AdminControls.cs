@@ -102,7 +102,7 @@ public sealed partial class InterfaceWindow
         }
         if(Text(field,"kind")=="date")
         {
-            var picker=new DatePicker {FontSize=10,FontFamily=arabic,SelectedDateFormat=DatePickerFormat.Short};
+            var picker=new DatePicker {FontSize=10,FontFamily=arabic,SelectedDateFormat=DatePickerFormat.Short,FlowDirection=FlowDirection.RightToLeft};
             if(edits.TryGetValue(key,out var saved)&&DateTime.TryParse(saved,out var date))picker.SelectedDate=date;
             picker.SelectedDateChanged+=(_,_)=>edits[key]=picker.SelectedDate?.ToString("yyyy-MM-dd")??"";input=picker;
         }
@@ -132,7 +132,9 @@ public sealed partial class InterfaceWindow
         {
             var rawInit=AdminDisplayText(Text(node,"label"));
             var initial=edits.GetValueOrDefault(key,liveMode && rawInit==Text(node,"label")?"":rawInit);
-            var text=new TextBox {Text=initial,MaxLength=4000,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,Padding=new Thickness(6),FontFamily=arabic,FontSize=11,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+            var text=new TextBox {Text=initial,MaxLength=4000,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,
+                Background=Brushes.Transparent,FlowDirection=FlowDirection.RightToLeft,Padding=new Thickness(7,4,7,4),
+                FontFamily=arabic,FontSize=10,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             text.TextChanged+=(_,_)=>edits[key]=text.Text;input=text;
         }
         if(input!=null){input.IsEnabled=!isDisabled;System.Windows.Automation.AutomationProperties.SetName(input,label);}

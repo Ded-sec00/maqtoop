@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.IO;
 using Maqtoop.Admin;
 using Maqtoop.Merchant;
 
@@ -43,7 +44,15 @@ internal static class SignInWindowTests
                     var account = Visible<TextBox>(window).Single();
                     var password = Visible<PasswordBox>(window).Single();
                     Program.Step = $"layout-{width}";
-                    Program.Check(Visible<TextBlock>(window).Any(t => t.Name == "RoleTitle") == (width >= 760));
+                    Program.Check(Visible<TextBlock>(window).Any(t => t.Name == "RoleTitle") == (role == "admin" || width >= 808));
+                    var evidence = Environment.GetEnvironmentVariable("MAQTOOP_SIGN_IN_EVIDENCE");
+                    if (!string.IsNullOrWhiteSpace(evidence))
+                    {
+                        Directory.CreateDirectory(evidence);
+                        HandoverCycleTests.CaptureDpis(window, evidence, $"{role}-login-{width}", 96);
+                    }
+                    submit.BringIntoView();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     var bounds = submit.TransformToAncestor(window).TransformBounds(new Rect(submit.RenderSize));
                     Program.Step = $"bounds-{width}-{bounds}-{submit.ActualHeight}-{window.ActualHeight}";
                     Program.Check(bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= window.ActualWidth && bounds.Bottom <= window.ActualHeight);
@@ -54,8 +63,70 @@ internal static class SignInWindowTests
                     submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Program.Check(Visible<TextBlock>(window).Any(t => t.Text == "أدخل كلمة المرور."));
                     Program.Check(password.Password.Length == 0);
+
+                    Program.Step = "password-mask-and-reveal";
+                    password.Password = "test-mask";
+                    var reveal = Visible<Button>(window).Single(b => AutomationProperties.GetName(b) == "إظهار كلمة المرور");
+                    Program.Check(password.PasswordChar == '●');
+                    Program.Check(!Visible<TextBlock>(window).Any(t => t.Text == "test-mask"));
+                    reveal.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Program.Check(Visible<TextBlock>(window).Any(t => t.Text == "test-mask"));
+                    Program.Check(AutomationProperties.GetName(reveal) == "إخفاء كلمة المرور");
+                    reveal.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Program.Check(!Visible<TextBlock>(window).Any(t => t.Text == "test-mask"));
+                    Program.Check(password.Password == "test-mask");
+                    password.Clear();
+                    account.Clear();
                 }
+
+                Program.Step = "connection-dialog";
+                var config = Visible<Button>(window).Single(b => Equals(b.Content, "إعداد الاتصال بالخادم"));
+                var opened = new TaskCompletionSource<bool>();
+                var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+                timer.Tick += (_, _) =>
+                {
+                    var dialog = window.OwnedWindows.OfType<Window>().SingleOrDefault(w => w.IsVisible);
+                    if (dialog == null) return;
+                    timer.Stop();
+                    try
+                    {
+                        Program.Check(dialog.Title == "إعداد الاتصال بالخادم");
+                        Program.Check(Visible<Button>(dialog).Any(b => AutomationProperties.GetName(b) == "إغلاق النافذة"));
+                        Program.Check(Visible<TextBox>(dialog).Single().Text == endpoint.AbsoluteUri);
+                        var evidence = Environment.GetEnvironmentVariable("MAQTOOP_SIGN_IN_EVIDENCE");
+                        if (!string.IsNullOrWhiteSpace(evidence))
+                            HandoverCycleTests.CaptureDpis(dialog, evidence, $"{role}-connection", 96);
+                        opened.SetResult(true);
+                    }
+                    catch (Exception error) { opened.SetException(error); }
+                    finally { dialog.Close(); }
+                };
+                timer.Start();
+                try
+                {
+                    config.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await opened.Task.WaitAsync(TimeSpan.FromSeconds(15));
+                }
+                finally { timer.Stop(); }
             });
         }
+        await Program.Test("invalid-startup-address-keeps-sign-in-available", "native", async () =>
+        {
+            var previous = Environment.GetEnvironmentVariable("MAQTOOP_API_URL");
+            try
+            {
+                Environment.SetEnvironmentVariable("MAQTOOP_API_URL", "http://invalid.example");
+                using var admin = new AdminInterfaceProbe();
+                using var merchant = new MerchantInterfaceProbe();
+                foreach (var window in new[] { admin.Window, merchant.Window })
+                {
+                    window.Show();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Program.Check(Visible<TextBlock>(window).Any(t => t.Text == "تحقق من عنوان الخادم من إعداد الاتصال."));
+                    Program.Check(Visible<Button>(window).Any(b => Equals(b.Content, "إعداد الاتصال بالخادم")));
+                }
+            }
+            finally { Environment.SetEnvironmentVariable("MAQTOOP_API_URL", previous); }
+        });
     }
 }

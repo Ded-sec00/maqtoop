@@ -10,7 +10,7 @@ public partial class App : Application
         try
         {
             if (e.Args.Contains("--legacy")) { new MainWindow().Show(); return; }
-            new InterfaceWindow("merchant", InterfaceWindow.StartupApiAddress("merchant")).Show();
+            InterfaceWindow.OpenSignIn("merchant").Show();
         }
         catch (Exception)
         {
@@ -23,7 +23,8 @@ public partial class App : Application
 public sealed class MerchantInterfaceProbe : IDisposable
 {
     readonly InterfaceWindow window;
-    public MerchantInterfaceProbe(Uri apiUri) => window = new InterfaceWindow("merchant", apiUri);
+    public MerchantInterfaceProbe(Uri? apiUri = null) => window = apiUri == null
+        ? InterfaceWindow.OpenSignIn("merchant") : new InterfaceWindow("merchant", apiUri);
     public Window Window => window;
     public string ScreenId => window.LiveScreenId;
     public int TableRows => window.LiveTableRows;
