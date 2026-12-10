@@ -49,6 +49,13 @@ class ManifestTests(unittest.TestCase):
                         for action in row['actions']:
                             self.assertIn('appearance', action)
 
+    def test_desktop_dialogs_preserve_reference_shadows(self):
+        for name in ('A05', 'A23', 'A35', 'M19'):
+            screen = next(screen for screen in MANIFEST['screens'] if screen['id'] == name)
+            shadows = [node['shadow'] for node in screen['layers'] if 'shadow' in node]
+            self.assertEqual(len(shadows), 1, name)
+            self.assertGreater(shadows[0]['blur'], 0)
+
     def test_assets_local_and_present(self):
         for s in MANIFEST['screens']:
             for n in s['layers']:

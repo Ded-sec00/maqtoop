@@ -48,8 +48,14 @@ EXTRACT = r"""(root) => {
   const table=el.closest('table.dtable');
   const nativeTableIndex=table?[...root.querySelectorAll('table.dtable')].indexOf(table):-1;
   const common={box:box(r),clip:clip(el),nativeTableIndex};
-  if(el!==root && (s.backgroundColor!=='rgba(0, 0, 0, 0)'||parseFloat(s.borderTopWidth)>0))
-    layers.push({...common,type:'rect',color:s.backgroundColor,border:s.borderTopColor,borderWidth:parseFloat(s.borderTopWidth),radius:parseFloat(s.borderTopLeftRadius),opacity:parseFloat(s.opacity)});
+  if(el!==root && (s.backgroundColor!=='rgba(0, 0, 0, 0)'||parseFloat(s.borderTopWidth)>0)){
+    const rect={...common,type:'rect',color:s.backgroundColor,border:s.borderTopColor,borderWidth:parseFloat(s.borderTopWidth),radius:parseFloat(s.borderTopLeftRadius),opacity:parseFloat(s.opacity)};
+    if(el.matches('.dialog')){
+      const shadow=s.boxShadow.match(/^(rgba?\([^)]+\)) (-?[\d.]+)px (-?[\d.]+)px ([\d.]+)px 0px$/);
+      if(shadow)rect.shadow={color:shadow[1],offsetX:Number(shadow[2]),offsetY:Number(shadow[3]),blur:Number(shadow[4])};
+    }
+    layers.push(rect);
+  }
   if(s.backgroundImage.startsWith('url('))layers.push({...common,type:'image',src:s.backgroundImage.slice(5,-2),fit:'cover',radius:parseFloat(s.borderTopLeftRadius)});
   if(el.tagName==='IMG')layers.push({...common,type:'image',src:el.src,fit:s.objectFit,radius:parseFloat(s.borderTopLeftRadius)});
   else if(el.tagName.toLowerCase()==='svg'){

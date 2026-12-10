@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
@@ -233,6 +234,20 @@ public sealed partial class InterfaceWindow : Window
                 element = new Border { Background=ColorBrush(Text(n,"color")),BorderBrush=ColorBrush(Text(n,"border")),
                     Opacity=n.TryGetProperty("opacity",out var opacity)?opacity.GetDouble():1,
                     BorderThickness=new Thickness(Number(n,"borderWidth")), CornerRadius=new CornerRadius(Math.Min(Number(n,"radius"),Math.Min(b[2],b[3])/2)) };
+                if (n.TryGetProperty("shadow", out var shadow) && ColorBrush(Text(shadow, "color")) is SolidColorBrush shadowBrush)
+                {
+                    var x = Number(shadow, "offsetX");
+                    var y = Number(shadow, "offsetY");
+                    var color = shadowBrush.Color;
+                    element.Effect = new DropShadowEffect
+                    {
+                        Color = Color.FromRgb(color.R, color.G, color.B),
+                        Opacity = color.A / 255d,
+                        BlurRadius = Number(shadow, "blur"),
+                        ShadowDepth = Math.Sqrt(x * x + y * y),
+                        Direction = (360 - Math.Atan2(y, x) * 180 / Math.PI) % 360,
+                    };
+                }
                 break;
             case "image":
                 if(n.TryGetProperty("vectorIcon",out var vectorIcon)){
@@ -445,7 +460,8 @@ public sealed partial class InterfaceWindow : Window
             clip[2]=Math.Max(clip[2],b[0]+b[2]-clip[0]);
         }
         var region=new Rect(clip[0]-b[0],clip[1]-b[1],Math.Max(0,clip[2]),Math.Max(0,clip[3]));
-        region.Intersect(new Rect(0,0,b[2],b[3]));
+        if (element.Effect == null)
+            region.Intersect(new Rect(0,0,b[2],b[3]));
         element.Clip=new RectangleGeometry(region);
         canvas.Children.Add(element);
     }
