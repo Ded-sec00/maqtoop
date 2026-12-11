@@ -1,9 +1,26 @@
+#if AppArchitecture == "x86"
+  #define InstallFolder "Maqtoop Demo x86"
+  #define AppNameSuffix " x86"
+#elif AppArchitecture == "x64"
+  #define InstallFolder "Maqtoop Demo"
+  #define AppNameSuffix ""
+#else
+  #error Unsupported Maqtoop architecture.
+#endif
 #if Role == "Admin"
-  #define AppId "{{5C946E22-04E4-458D-894E-1C2DEE0F9272}"
+  #if AppArchitecture == "x86"
+    #define AppId "{{CEF9F640-5875-463B-9FA7-898D211FF9A5}"
+  #else
+    #define AppId "{{5C946E22-04E4-458D-894E-1C2DEE0F9272}"
+  #endif
   #define AppName "مقطوب - الإدارة (عرض محلي)"
   #define AppNameEn "Maqtoop Admin (Local Demo)"
 #elif Role == "Merchant"
-  #define AppId "{{C4AE97CD-8D03-4719-B80C-45F094BCE73D}"
+  #if AppArchitecture == "x86"
+    #define AppId "{{660DBE5E-C2B4-43C3-B412-A894BF0FFE0E}"
+  #else
+    #define AppId "{{C4AE97CD-8D03-4719-B80C-45F094BCE73D}"
+  #endif
   #define AppName "مقطوب - التاجر (عرض محلي)"
   #define AppNameEn "Maqtoop Merchant (Local Demo)"
 #else
@@ -13,18 +30,21 @@
 
 [Setup]
 AppId={#AppId}
-AppName={#AppName}
+AppName={#AppName}{#AppNameSuffix}
 AppVersion={#AppVersion}
 AppPublisher=Maqtoop
-DefaultDirName={localappdata}\Maqtoop Demo\{#Role}
+DefaultDirName={localappdata}\{#InstallFolder}\{#Role}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 PrivilegesRequired=lowest
+#if AppArchitecture == "x64"
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-; Windows 10 Enterprise LTSC 2019, the oldest Windows target of this demo.
-MinVersion=10.0.17763
+#else
+ArchitecturesAllowed=x86os or x64os
+#endif
+MinVersion=10.0.{#MinimumWindowsBuild}
 UsePreviousLanguage=no
 LanguageDetectionMethod=none
 ShowLanguageDialog=yes
@@ -63,8 +83,8 @@ Filename: "{app}\{#AppExe}"; Parameters: "--local-demo"; WorkingDir: "{app}"; De
 #endif
 
 [CustomMessages]
-ar.AppShortcut={#AppName}
-en.AppShortcut={#AppNameEn}
+ar.AppShortcut={#AppName}{#AppNameSuffix}
+en.AppShortcut={#AppNameEn}{#AppNameSuffix}
 
 #if Role == "Admin"
 ar.StopFailed=تعذر إيقاف خدمة العرض المحلي. أغلق تطبيقَي مقطوب ثم أعد المحاولة.

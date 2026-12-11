@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -8,7 +9,9 @@ namespace Maqtoop.Desktop;
 internal sealed class LocalDemoRuntime(string runtimeDirectory)
 {
     internal const string StartupFlag = "--local-demo";
-    internal static readonly Uri ServiceUri = new("http://127.0.0.1:43651");
+    internal static readonly Uri ServiceUri = RuntimeInformation.ProcessArchitecture == Architecture.X86
+        ? new("http://127.0.0.1:43653")
+        : new("http://127.0.0.1:43651");
 
     internal static LocalDemoRuntime ForRole(string role)
     {

@@ -4,6 +4,8 @@ param(
     [string] $OutputDirectory,
     [string] $DotnetRoot,
     [string] $InnoCompiler,
+    [ValidateSet('x64', 'x86')][string] $Architecture = 'x64',
+    [ValidateSet(14393, 17763)][int] $MinimumWindowsBuild = 17763,
     [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')]
     [string] $Version = '0.1.0',
     [switch] $PublishOnly
@@ -13,19 +15,32 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if (!$StagingRoot) { $StagingRoot = Join-Path $repoRoot '.tools/demo-stage' }
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $repoRoot '.tools/demo-delivery' }
-if (!$DotnetRoot) { $DotnetRoot = Join-Path $repoRoot '.tools/dotnet' }
+if (!$DotnetRoot) { $DotnetRoot = Join-Path $repoRoot $(if ($Architecture -eq 'x86') { '.tools/dotnet-x86' } else { '.tools/dotnet' }) }
 if (!$InnoCompiler) { $InnoCompiler = Join-Path $repoRoot '.tools/inno-setup/ISCC.exe' }
 $StagingRoot = [IO.Path]::GetFullPath($StagingRoot)
 
+function Get-PeMachine([string] $Path) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($Path))
+    try {
+        if ($reader.ReadUInt16() -ne 0x5A4D) { throw "Invalid executable: $Path" }
+        $reader.BaseStream.Position = 0x3C
+        $reader.BaseStream.Position = $reader.ReadUInt32()
+        if ($reader.ReadUInt32() -ne 0x4550) { throw "Invalid PE signature: $Path" }
+        return $reader.ReadUInt16()
+    } finally { $reader.Dispose() }
+}
+
+$expectedMachine = if ($Architecture -eq 'x86') { 0x14C } else { 0x8664 }
 $dotnet = Join-Path $DotnetRoot 'dotnet.exe'
 $fxrRoot = Join-Path $DotnetRoot 'host/fxr'
 $coreRoot = Join-Path $DotnetRoot 'shared/Microsoft.NETCore.App'
 $desktopRoot = Join-Path $DotnetRoot 'shared/Microsoft.WindowsDesktop.App'
 if (!(Test-Path -LiteralPath $dotnet -PathType Leaf)) {
-    throw 'The Windows x64 .NET 10 SDK is missing. Run scripts/dev/install-desktop-sdk.ps1 or pass -DotnetRoot.'
+    throw "The Windows $Architecture .NET 10 SDK is missing. Pass its install folder with -DotnetRoot."
 }
-if (!(Test-Path -LiteralPath (Join-Path $DotnetRoot 'packs/Microsoft.NETCore.App.Host.win-x64') -PathType Container)) {
-    throw 'Use the x64 Windows build of the .NET 10 SDK.'
+if ((Get-PeMachine $dotnet) -ne $expectedMachine -or
+    !(Test-Path -LiteralPath (Join-Path $DotnetRoot "packs/Microsoft.NETCore.App.Host.win-$Architecture") -PathType Container)) {
+    throw "Use the $Architecture Windows build of the .NET 10 SDK."
 }
 
 $runtimeVersion = Get-ChildItem -LiteralPath $desktopRoot -Directory |
@@ -49,6 +64,10 @@ if (!$PublishOnly) {
         !(Test-Path -LiteralPath (Join-Path $demoRuntime 'backend/local-demo.mjs') -PathType Leaf) -or
         !(Test-Path -LiteralPath (Join-Path $demoRuntime 'db') -PathType Container)) {
         throw 'Prepare runtime/node.exe, runtime/backend/local-demo.mjs and runtime/db/ in the staging directory.'
+    }
+    $pgRoot = if ($Architecture -eq 'x86') { 'postgres' } else { 'db/first_purchase/node_modules/@embedded-postgres/windows-x64/native' }
+    foreach ($file in @('node.exe', "$pgRoot/bin/postgres.exe", "$pgRoot/bin/initdb.exe", "$pgRoot/bin/pg_ctl.exe")) {
+        if ((Get-PeMachine (Join-Path $demoRuntime $file)) -ne $expectedMachine) { throw "Architecture mismatch in $file for $Architecture." }
     }
     $unexpected = Get-ChildItem -LiteralPath $demoRuntime -Force -Recurse -File |
         Where-Object { $_.Name -match '^\.env($|\.)|\.(dump|pfx|p12|key|log)$|^PG_VERSION$' } |
@@ -84,22 +103,23 @@ foreach ($role in 'Admin', 'Merchant') {
     )
     & $dotnet @publishArgs @buildProperties
     if ($LASTEXITCODE -ne 0) { throw "Publishing $assembly failed with exit code $LASTEXITCODE." }
-    if (!(Test-Path -LiteralPath (Join-Path $appPayload "$assembly.exe") -PathType Leaf)) {
-        throw "The published entry point is missing for $assembly."
+    if ((Get-PeMachine (Join-Path $appPayload "$assembly.exe")) -ne $expectedMachine) {
+        throw "The published entry point for $assembly is not $Architecture."
     }
 }
 
-Write-Output "Published both applications with private .NET $runtimeVersion in $buildRoot"
+Write-Output "Published both $Architecture applications with private .NET $runtimeVersion in $buildRoot"
 if ($PublishOnly) { return }
 
 $setupOutput = [IO.Directory]::CreateDirectory((Join-Path $buildRoot 'setup')).FullName
 $installer = Join-Path $PSScriptRoot 'maqtoop-demo.iss'
-$setups = foreach ($role in 'Admin', 'Merchant') { "$role-Setup-x64.exe" }
+$setups = foreach ($role in 'Admin', 'Merchant') { "$role-Setup-$Architecture.exe" }
 foreach ($role in 'Admin', 'Merchant') {
     $appPayload = Join-Path $buildRoot ($role.ToLowerInvariant())
-    $setupName = "$role-Setup-x64"
+    $setupName = "$role-Setup-$Architecture"
     $compileArgs = @(
         '/Qp', "/O$setupOutput", "/F$setupName", "/DRole=$role", "/DAppVersion=$Version",
+        "/DAppArchitecture=$Architecture", "/DMinimumWindowsBuild=$MinimumWindowsBuild",
         "/DAppPayload=$appPayload", "/DDesktopRuntime=$desktopRuntime", "/DDemoRuntime=$demoRuntime", $installer
     )
     & $InnoCompiler @compileArgs

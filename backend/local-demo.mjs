@@ -16,18 +16,21 @@ import { provisionRoles } from './role-provision.mjs';
 import { createApi } from './server.mjs';
 
 const host = '127.0.0.1';
-const apiPort = 43651;
-const controlPort = 43652;
+const isX86 = process.arch === 'ia32';
+const apiPort = isX86 ? 43653 : 43651;
+const controlPort = isX86 ? 43654 : 43652;
 const database = 'maqtoop_local_demo';
 const owner = 'maqtoop_local_owner';
 const poolNames = ['mq_gateway', 'mq_demo_admin', 'mq_demo_merchant', 'mq_demo_customer', 'mq_demo_courier', 'mq_service'];
 const exec = promisify(execFile);
 const runtime = fileURLToPath(new URL('../', import.meta.url));
 const requirePg = createRequire(path.join(runtime, 'db/first_purchase/package.json'));
-const { initdb, pg_ctl } = await import(pathToFileURL(requirePg.resolve('@embedded-postgres/windows-x64')).href);
 const localAppData = process.env.LOCALAPPDATA;
-if (process.platform !== 'win32' || !localAppData) throw new Error('Windows user profile required');
-const dataHome = path.resolve(process.env.MAQTOOP_LOCAL_DEMO_HOME || path.join(localAppData, 'Maqtoop', 'Demo'));
+if (process.platform !== 'win32' || !localAppData || (!isX86 && process.arch !== 'x64')) throw new Error('Windows x86 or x64 user profile required');
+const { initdb, pg_ctl } = isX86
+  ? { initdb: path.join(runtime, 'postgres/bin/initdb.exe'), pg_ctl: path.join(runtime, 'postgres/bin/pg_ctl.exe') }
+  : await import(pathToFileURL(requirePg.resolve('@embedded-postgres/windows-x64')).href);
+const dataHome = path.resolve(process.env.MAQTOOP_LOCAL_DEMO_HOME || path.join(localAppData, 'Maqtoop', isX86 ? 'Demo-x86' : 'Demo'));
 const data = path.join(dataHome, 'postgres');
 const configPath = path.join(dataHome, 'local-runtime.json');
 const secret = () => randomBytes(32).toString('base64url');

@@ -16,7 +16,8 @@ const runtime = path.resolve(runtimeArgument);
 const evidence = path.resolve(evidenceArgument);
 const node = path.join(runtime, 'node.exe');
 const launcher = path.join(runtime, 'backend/local-demo.mjs');
-const dotnet = path.join(root, '.tools/dotnet/dotnet.exe');
+const isX86 = process.arch === 'ia32';
+const dotnet = path.join(root, isX86 ? '.tools/dotnet-x86/dotnet.exe' : '.tools/dotnet/dotnet.exe');
 const testDll = path.join(root, 'apps/desktop/Maqtoop.Desktop.Tests/bin/Release/net10.0-windows/Maqtoop.Desktop.Tests.dll');
 const { Client } = createRequire(launcher)('pg');
 const sharp = createRequire(launcher)('sharp');
@@ -28,7 +29,7 @@ delete env.NODE_OPTIONS;
 delete env.NODE_PATH;
 const randomPassword = () => randomBytes(24).toString('base64url');
 const settings = {
-  runtimeDirectory: runtime, apiUrl: 'http://127.0.0.1:43651',
+  runtimeDirectory: runtime, apiUrl: isX86 ? 'http://127.0.0.1:43653' : 'http://127.0.0.1:43651',
   adminLogin: 'local-admin-test', adminPassword: randomPassword(),
   merchantLogin: 'local-merchant-test', merchantPassword: randomPassword(),
   otherLogin: 'local-other-test', otherPassword: randomPassword(),
@@ -132,7 +133,7 @@ try {
   const phase2 = await nativeCases('--handover-phase2', 2);
   await stopServer();
   assert.equal((await cli('stop')).code, 0);
-  const result = { ok: true, counts, migrations, wizard, phase1, phase2, duplicateAdminRejected: true, publicationAndPosBlocked: true };
+  const result = { ok: true, architecture: process.arch, counts, migrations, wizard, phase1, phase2, duplicateAdminRejected: true, publicationAndPosBlocked: true };
   await writeFile(path.join(evidence, 'verification.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {
