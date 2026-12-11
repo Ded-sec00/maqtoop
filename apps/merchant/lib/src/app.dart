@@ -266,16 +266,35 @@ class _LoginState extends State<_Login> {
     final busy = widget.controller?.loginBusy == true;
     return Scaffold(
       key: widget.mobile ? const Key('merchant-M01') : null,
+      appBar: widget.mobile
+          ? AppBar(
+              title: const Text(
+                'دخول التاجر',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              centerTitle: true,
+              toolbarHeight: 46,
+              backgroundColor: Colors.white,
+              surfaceTintColor: Colors.transparent,
+              actions: [
+                IconButton(
+                  tooltip: 'إعداد الاتصال',
+                  onPressed: busy ? null : widget.configure,
+                  icon: const Icon(Icons.more_horiz),
+                ),
+              ],
+            )
+          : null,
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
+          padding: EdgeInsets.all(widget.mobile ? 11 : 24),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 960),
             child: LayoutBuilder(
               builder: (context, size) {
                 final form = Container(
                   constraints: const BoxConstraints(maxWidth: 460),
-                  padding: const EdgeInsets.all(28),
+                  padding: EdgeInsets.all(widget.mobile ? 11 : 28),
                   color: Colors.white,
                   child: Form(
                     key: _form,
@@ -298,15 +317,15 @@ class _LoginState extends State<_Login> {
                           widget.mobile
                               ? 'دخول إلى نظام التاجر'
                               : 'مساحة التاجر',
-                          style: const TextStyle(
-                            fontSize: 25,
+                          style: TextStyle(
+                            fontSize: widget.mobile ? 14 : 25,
                             fontWeight: FontWeight.bold,
                             color: ink,
                           ),
                         ),
                         const SizedBox(height: 8),
-                        const Text('سجّل الدخول لعرض فروعك ومسودات الجوالات.'),
-                        const SizedBox(height: 28),
+                        const Text('استخدم حساب متجرك المعتمد لدى مقطوب.'),
+                        SizedBox(height: widget.mobile ? 12 : 28),
                         TextFormField(
                           key: const Key('loginName'),
                           controller: _user,
@@ -320,7 +339,7 @@ class _LoginState extends State<_Login> {
                               ? 'أدخل اسم المستخدم'
                               : null,
                         ),
-                        const SizedBox(height: 18),
+                        SizedBox(height: widget.mobile ? 8 : 18),
                         TextFormField(
                           key: const Key('password'),
                           controller: _password,
@@ -353,7 +372,7 @@ class _LoginState extends State<_Login> {
                           const SizedBox(height: 16),
                           _Notice(error, error: true),
                         ],
-                        const SizedBox(height: 24),
+                        SizedBox(height: widget.mobile ? 12 : 24),
                         FilledButton(
                           key: const Key('signIn'),
                           onPressed: busy || widget.controller == null
@@ -378,10 +397,11 @@ class _LoginState extends State<_Login> {
                           'تبقى الجلسة في ذاكرة التطبيق فقط. يلزم الدخول مجددًا عند إغلاقه.',
                           style: TextStyle(fontSize: 12, color: Colors.black54),
                         ),
-                        TextButton(
-                          onPressed: busy ? null : widget.configure,
-                          child: const Text('إعداد الاتصال'),
-                        ),
+                        if (!widget.mobile)
+                          TextButton(
+                            onPressed: busy ? null : widget.configure,
+                            child: const Text('إعداد الاتصال'),
+                          ),
                         if (widget.mobile)
                           TextButton(
                             onPressed: busy
@@ -406,7 +426,7 @@ class _LoginState extends State<_Login> {
                     ),
                   ),
                 );
-                if (size.maxWidth < 760) return form;
+                if (widget.mobile || size.maxWidth < 760) return form;
                 return Row(
                   children: [
                     Expanded(child: form),
