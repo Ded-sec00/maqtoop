@@ -10,13 +10,12 @@ const _referenceBlue = Color(0xff2454aa);
 const _referenceBlueSurface = Color(0xffeaf0ff);
 const _referenceRose = Color(0xfffff0f2);
 
-Widget _referenceIcon(String asset, {double size = 16, Color? color}) {
+Widget _referenceIcon(String asset, {double size = 16}) {
   return Image.asset(
     'assets/media/$asset.png',
     package: 'maqtoop_ui',
     width: size,
     height: size,
-    color: color,
     excludeFromSemantics: true,
   );
 }
@@ -155,7 +154,7 @@ class _CustomerFormPage extends StatelessWidget {
         leading: IconButton(
           tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           onPressed: () => Navigator.pop(context),
-          icon: _referenceIcon('02ff1ecf81e1d4da4615', color: _referenceInk),
+          icon: _referenceIcon('02ff1ecf81e1d4da4615'),
         ),
       ),
       body: SafeArea(

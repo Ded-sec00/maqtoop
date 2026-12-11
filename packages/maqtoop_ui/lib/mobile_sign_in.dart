@@ -4,6 +4,7 @@ import 'maqtoop_ui.dart';
 
 ThemeData maqtoopMobileTheme() => ThemeData(
   fontFamily: 'packages/maqtoop_ui/Maqtoob',
+  fontFamilyFallback: const ['packages/maqtoop_ui/MaqtoobLatin'],
   scaffoldBackgroundColor: maqtoopCanvas,
   colorScheme: ColorScheme.fromSeed(seedColor: maqtoopRed).copyWith(
     primary: maqtoopRed,
@@ -22,6 +23,11 @@ ThemeData maqtoopMobileTheme() => ThemeData(
   navigationBarTheme: const NavigationBarThemeData(
     backgroundColor: Colors.white,
     indicatorColor: Color(0xffffe8ed),
+  ),
+  dialogTheme: DialogThemeData(
+    backgroundColor: Colors.white,
+    surfaceTintColor: Colors.transparent,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
   ),
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(
@@ -196,6 +202,7 @@ class MaqtoopMobileSignIn extends StatelessWidget {
                       textStyle: const TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
+                        fontFamily: 'packages/maqtoop_ui/Maqtoob',
                       ),
                     ),
                     onPressed: busy ? null : onSubmit,
@@ -252,6 +259,5 @@ class _SignInIcon extends StatelessWidget {
     package: 'maqtoop_ui',
     width: size,
     height: size,
-    color: const Color(0xff171a20),
   );
 }

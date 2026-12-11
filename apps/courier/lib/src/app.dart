@@ -518,13 +518,7 @@ class _CourierLiveAppState extends State<CourierLiveApp>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          courierGlyph(
-                            asset,
-                            size: 20,
-                            color: _tabIndex == index
-                                ? courierRed
-                                : courierMuted,
-                          ),
+                          courierGlyph(asset, size: 20),
                           const SizedBox(height: 2),
                           Text(
                             label,
@@ -554,7 +548,6 @@ class _CourierLiveAppState extends State<CourierLiveApp>
     title: 'الوردية نشطة',
     subtitle: '${_session!.displayName} · ${_tasks.length} مهام مسندة',
     glyph: 'b55a7b907546699fa09a',
-    glyphColor: referenceGreen,
     trailing: const CourierReferenceBadge(
       'متصل',
       foreground: referenceGreen,
@@ -661,7 +654,6 @@ class _CourierLiveAppState extends State<CourierLiveApp>
           ? task.destination
           : 'استلام من ${task.branchName}',
       glyph: insideSanaa ? '7422f6da8bbe6b7e1b45' : 'ab959d6a504d9e7b148b',
-      glyphColor: insideSanaa ? const Color(0xffb80e2b) : referenceBlue,
       trailing: insideSanaa
           ? const CourierReferenceBadge('داخل صنعاء')
           : const CourierReferenceBadge(

@@ -436,10 +436,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                   padding: const EdgeInsets.all(8),
                   child: _referenceRow(
                     title: address.label,
-                    leading: _referenceIcon(
-                      'cc2109982ef3a94bdc01',
-                      color: _referenceMuted,
-                    ),
+                    leading: _referenceIcon('cc2109982ef3a94bdc01'),
                   ),
                 ),
               ),
@@ -479,11 +476,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                 ),
                 child: Row(
                   children: [
-                    _referenceIcon(
-                      '67434c2aa0d96b8e7376',
-                      size: 14,
-                      color: _referenceBlue,
-                    ),
+                    _referenceIcon('67434c2aa0d96b8e7376', size: 14),
                     const SizedBox(width: 6),
                     const Flexible(
                       child: Text(
@@ -754,11 +747,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
           ),
           if (_addresses.isNotEmpty) ...[
             const SizedBox(width: 8),
-            _referenceIcon(
-              '683dc0fc176e9b42697d',
-              size: 14,
-              color: _referenceInk,
-            ),
+            _referenceIcon('683dc0fc176e9b42697d', size: 14),
             const SizedBox(width: 4),
             Flexible(
               child: Text(
@@ -817,42 +806,15 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
       onDestinationSelected: (i) => setState(() => _tabIndex = i),
       destinations: [
         NavigationDestination(
-          icon: _referenceIcon(
-            'b755ec3cdca5c30d68c4',
-            color: _referenceMuted,
-            size: 20,
-          ),
-          selectedIcon: _referenceIcon(
-            'b755ec3cdca5c30d68c4',
-            color: _accentRed,
-            size: 20,
-          ),
+          icon: _referenceIcon('b755ec3cdca5c30d68c4', size: 20),
           label: 'المتجر والمطاعم',
         ),
         NavigationDestination(
-          icon: _referenceIcon(
-            '67a8f7f049c22bac5113',
-            color: _referenceMuted,
-            size: 20,
-          ),
-          selectedIcon: _referenceIcon(
-            '67a8f7f049c22bac5113',
-            color: _accentRed,
-            size: 20,
-          ),
+          icon: _referenceIcon('67a8f7f049c22bac5113', size: 20),
           label: 'طلباتي والضمان',
         ),
         NavigationDestination(
-          icon: _referenceIcon(
-            '770fc01561df5730adfd',
-            color: _referenceMuted,
-            size: 20,
-          ),
-          selectedIcon: _referenceIcon(
-            '770fc01561df5730adfd',
-            color: _accentRed,
-            size: 20,
-          ),
+          icon: _referenceIcon('770fc01561df5730adfd', size: 20),
           label: 'العناوين والهدايا',
         ),
       ],
@@ -906,7 +868,6 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                           child: _referenceIcon(
                             '7520f9d4d599b82d4e09',
                             size: 20,
-                            color: _accentRed,
                           ),
                         ),
                       ),

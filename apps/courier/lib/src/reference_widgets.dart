@@ -9,15 +9,13 @@ const courierScrim = Color(0x5e171a22);
 const referenceGreen = Color(0xff08794c);
 const referenceBlue = Color(0xff2454aa);
 
-Widget courierGlyph(String asset, {double size = 16, Color? color}) =>
-    Image.asset(
-      'assets/media/$asset.png',
-      package: 'maqtoop_ui',
-      width: size,
-      height: size,
-      color: color,
-      excludeFromSemantics: true,
-    );
+Widget courierGlyph(String asset, {double size = 16}) => Image.asset(
+  'assets/media/$asset.png',
+  package: 'maqtoop_ui',
+  width: size,
+  height: size,
+  excludeFromSemantics: true,
+);
 
 BoxDecoration courierSurface({double radius = 10}) => BoxDecoration(
   color: Colors.white,
@@ -31,7 +29,6 @@ class CourierReferenceRow extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.glyph,
-    this.glyphColor,
     this.trailing,
     this.onTap,
   });
@@ -39,7 +36,6 @@ class CourierReferenceRow extends StatelessWidget {
   final String title;
   final String subtitle;
   final String glyph;
-  final Color? glyphColor;
   final Widget? trailing;
   final VoidCallback? onTap;
 
@@ -61,7 +57,7 @@ class CourierReferenceRow extends StatelessWidget {
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: courierGlyph(glyph, color: glyphColor),
+                child: courierGlyph(glyph),
               ),
               const SizedBox(width: 8),
               Expanded(
@@ -123,7 +119,7 @@ class CourierReferenceBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          courierGlyph(glyph, size: 12, color: foreground),
+          courierGlyph(glyph, size: 12),
           const SizedBox(width: 4),
           Text(
             text,
@@ -161,7 +157,6 @@ class CourierReferenceNotice extends StatelessWidget {
             courierGlyph(
               warning ? 'da5f207712e69b52a93a' : '4dd221214efeaff2bace',
               size: 14,
-              color: color,
             ),
             const SizedBox(width: 7),
             Expanded(
@@ -198,11 +193,7 @@ class CourierReferenceAction extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         if (glyph case final asset?) ...[
-          courierGlyph(
-            asset,
-            size: 14,
-            color: primary ? Colors.white : courierInk,
-          ),
+          courierGlyph(asset, size: 14),
           const SizedBox(width: 5),
         ],
         Flexible(child: Text(text, textAlign: TextAlign.center)),

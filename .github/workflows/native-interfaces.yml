@@ -113,10 +113,6 @@ jobs:
               settings.pluginManagement.repositories.maven { url = uri(mirror) }
               settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
           }
-          gradle.beforeProject { project ->
-              project.buildscript.repositories.maven { url = uri(mirror) }
-              project.repositories.maven { url = uri(mirror) }
-          }
           GRADLE
           flutter pub get --enforce-lockfile
           flutter build apk --debug --no-pub --target-platform android-x64
@@ -132,7 +128,7 @@ jobs:
           sdkmanager --install emulator "$image"
           printf 'no\n' | avdmanager create avd --name maqtoop-ci --package "$image"
           "$ANDROID_HOME/emulator/emulator" -avd maqtoop-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/maqtoop-emulator.log" 2>&1 &
-          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          trap 'result=$?; if (( result )); then tail -n 35 "$RUNNER_TEMP/maqtoop-emulator.log"; fi; adb emu kill >/dev/null 2>&1 || true' EXIT
           timeout 180 adb wait-for-device
           for ((seconds=0; seconds<240; seconds+=2)); do
             [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
