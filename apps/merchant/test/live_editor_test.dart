@@ -96,6 +96,21 @@ void main() {
     expect(updated.version, 2);
     expect(updated.revision, 2);
     expect(
+      (await api.revisions(
+        token,
+        draft.id,
+      )).items.map((revision) => revision.number),
+      [1, 2],
+    );
+    final changes = await api.compareRevisions(token, draft.id, 1, 2);
+    final model = changes.singleWhere((change) => change.field == 'model');
+    expect(model.before, content['model']);
+    expect(model.after, 'Edited');
+    await expectLater(
+      api.revisions(token, fixture.runtime['foreignDraftId'] as String),
+      status(403),
+    );
+    expect(
       (await api.updateDraft(
         token,
         draft.id,
