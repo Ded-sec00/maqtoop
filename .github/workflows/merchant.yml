@@ -12,7 +12,7 @@ jobs:
   merchant-tests:
     name: Merchant Flutter + HTTP
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -60,6 +60,23 @@ jobs:
           (cd apps/merchant && flutter test --concurrency=1 --no-pub --machine) > "$RUNNER_TEMP/merchant-tests.jsonl"
           node scripts/ci/merchant-report.mjs "$RUNNER_TEMP/merchant-tests.jsonl"
           # Credentials and fixture diagnostics stay private and are never uploaded.
+      - name: Build the merchant Android debug APK
+        working-directory: apps/merchant
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          flutter config --jdk-dir "$JAVA_HOME"
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          flutter build apk --debug --no-pub
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Retain the merchant debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: maqtoop-merchant-android-debug
+          path: apps/merchant/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
   merchant-windows:
     name: Merchant Windows build
     runs-on: windows-2025

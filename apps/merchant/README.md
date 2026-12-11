@@ -1,22 +1,23 @@
-# تطبيق مقطوب للتاجر — أول مسار قراءة
+# تطبيق مقطوب للتاجر على الجوال
 
 **منصات التاجر.** هذا المشروع لتطبيق Android وiOS. تطوير Windows في [تطبيق التاجر WPF](../desktop/README.md). اختبارات Flutter على Windows أدناه تخص التسليم التاريخي.
 
 
-تطبيق Flutter أصلي للتاجر (Windows/Android/iOS)، يبدأ القبول الفعلي على Windows. لا مشروع ويب. يسجل الدخول ويعرض الفروع المخولة ومسودات صاحب الحساب والبحث والتصفية والصفحات والتفاصيل والصور الخاصة. يتيح إنشاء وتعديل مسودة جوال جديد بالريال اليمني ورفعصورPNG/JPEG خاصة وحفظها وإرسالها للمراجعة الداخلية وسحبها للتعديل. النشر والبيع متوقفان.
+يسجل تطبيق Flutter الدخول ويعرض الفروع المخولة ومسودات صاحب الحساب، مع البحث والتصفية والصفحات والتفاصيل والصور الخاصة. يتيح إنشاء وتعديل مسودة جوال جديد بالريال اليمني وحفظها وإرسالها للمراجعة الداخلية وسحبها للتعديل ومقارنة نسخها. النشر والبيع متوقفان. [مصفوفة الشاشات وحالة ربطها](MOBILE_ACCEPTANCE.md)
 
 ## المتطلبات
 
-Flutter3.50.1 وDart3.14 كما اختبرا محليًا، وVisual Studio Build Tools2022 مع Desktop C++ وCMake وWindows SDK لبناء Windows. لا يحتاج المستخدم النهائي أدوات البناء إذا استلم حزمة Windows كاملة. Android وiOS مولدان فقط ولم يختبرا ضمن قبول Windows؛ بناءiOS يحتاج بيئته المناسبة.
+استخدم Flutter 3.50.1 وDart 3.14. يتطلب بناء Android كلًا من JDK وأدوات Android SDK وإصدار NDK الذي يحدده Flutter للمشروع. يحتاج تشغيل المحاكي صورة نظام Android وAVD. بناء iOS واختباره يحتاجان macOS وXcode.
 
 ## التشغيل مع API قائم
 
 من هذا المجلد في PowerShell:
 
 ```powershell
-flutter pub get
-$env:MAQTOOP_API_URL = 'https://your-api.example.com'
-flutter run -d windows
+flutter --version
+flutter pub get --enforce-lockfile
+flutter devices
+flutter run -d <android-device-id> --dart-define=MAQTOOP_API_URL=https://your-api.example.com
 ```
 
 يمكن ضبط العنوان قبل الدخول من «إعداد الاتصال». العنوان الافتراضي المحلي http://127.0.0.1:3000. يسمح HTTP لعنوانloopback فقط، وما عداهHTTPS؛ ترفضuserinfo/query/fragment والتحويلاتHTTP لتجنب إرسالBearer إلى مقصد مختلف. لا تضع كلمة مرور أو رمز جلسة فيdart-define أو ملفات المشروع.
@@ -31,17 +32,25 @@ node scripts/dev/merchant-sandbox.mjs
 
 ينشئ السكربت عنقودًا جديدًا ومنافذloopback وبياناتمصطنعة، ويطبع مكانruntime.json الخاص خارجGit. اترك تلك النافذة تعمل؛ Ctrl+C ينهيAPI ومحرك الاختبار. لا يتصل بقاعدة أو مزود إنتاج. ملفruntime يحتوي بياناتدخولتجريبية ومفتاحتحكم للاختبارات؛ افتحه محليًا فقط ولا ترفعه أو تلصقه في سجل عام.
 
-في نافذة أخرى، اجعل MAQTOOP_API_URL مساويًا apiUrl في الملف ثم شغل التطبيق. استخدم حسابmerchant من الملف لتسجيل الدخول. حسابother لا يرى بياناتmerchant، وcustomer يرفضه تطبيق التاجر.
+لربط محاكي Android بالخادم المحلي، اقرأ المنفذ من `apiUrl` في ملف التشغيل الخاص. استخدم `adb reverse` لإبقاء اتصال التطبيق على loopback. المثال التالي يفترض أن المنفذ الفعلي 3000. استبدله بالمنفذ الموجود في الملف.
+
+```powershell
+adb devices -l
+adb -s <android-device-id> reverse tcp:3000 tcp:3000
+flutter run -d <android-device-id> --dart-define=MAQTOOP_API_URL=http://127.0.0.1:3000
+```
+
+سجّل الدخول بحساب التاجر الموجود في الملف الخاص. جرّب خطأ عنوان الخادم من «إعداد الاتصال» ثم صححه. افتح فرعًا مخولًا وأنشئ مسودة بصورتها وأرسلها للمراجعة، ثم راجع حالتها وسجلها. للتحقق من عزل الأدوار، جرّب الوصول إلى مسودة التاجر بحساب `other` أو تسجيل الدخول بحساب `customer`.
 
 ## التحقق
 
 ```powershell
 flutter analyze
-flutter test --concurrency=1
 # اختر مسارruntime الخاص الذي طبعه سكربت البيئة:
 $env:MAQTOOP_MERCHANT_RUNTIME = 'C:\private\runtime.json'
-flutter test test/live_api_test.dart
-flutter test --concurrency=1 --no-pub
+flutter test --no-pub --concurrency=1
+flutter build apk --debug
+# تحقق تاريخي على Windows في بيئة التطوير
 flutter test integration_test/merchant_windows_test.dart -d windows
 flutter test integration_test/editor_windows_test.dart -d windows
 flutter build windows --release

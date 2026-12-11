@@ -46,3 +46,30 @@ class DraftItem {
   List<String> get mediaIds =>
       List<String>.from(content['mediaAssetIds'] ?? const <String>[]);
 }
+
+class MerchantRevision {
+  const MerchantRevision(this.number, this.createdAt, this.reason);
+  final int number;
+  final DateTime createdAt;
+  final String? reason;
+
+  factory MerchantRevision.fromJson(Map<String, dynamic> json) =>
+      MerchantRevision(
+        json['revision'] as int,
+        DateTime.parse(json['createdAt'] as String),
+        (json['review'] as Map?)?['reason'] as String?,
+      );
+}
+
+class MerchantRevisionChange {
+  const MerchantRevisionChange(this.field, this.before, this.after);
+  final String field;
+  final Object? before, after;
+
+  factory MerchantRevisionChange.fromJson(Map<String, dynamic> json) =>
+      MerchantRevisionChange(
+        json['field'] as String,
+        json['before'],
+        json['after'],
+      );
+}

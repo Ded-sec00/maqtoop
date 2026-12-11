@@ -64,6 +64,7 @@ class MerchantController extends ChangeNotifier {
       _detailRequest = 0;
   Session? _session;
   Session? get session => _session;
+  int get scopeGeneration => _scope;
   bool get signedIn => _session != null;
   List<BranchOption> _branches = [];
   List<BranchOption> get branches => List.unmodifiable(_branches);

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,9 @@ import 'api.dart';
 import 'controller.dart';
 import 'draft_editor.dart';
 import 'draft_editor_panel.dart';
+
+part 'mobile_home.dart';
+part 'mobile_history.dart';
 
 const brandRed = Color(0xffe60022);
 const ink = Color(0xff171a20);
@@ -20,14 +24,16 @@ const stateLabels = <String, String>{
 };
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.controller, this.imagePicker});
+  const MyApp({super.key, this.controller, this.imagePicker, this.mobile});
   final MerchantController? controller;
   final Future<PickedDraftImage?> Function()? imagePicker;
+  final bool? mobile;
   @override
   State<MyApp> createState() => _MyAppState();
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  bool get _mobile => widget.mobile ?? (Platform.isAndroid || Platform.isIOS);
   MerchantController? _controller;
   String _address =
       Platform.environment['MAQTOOP_API_URL'] ??
@@ -119,7 +125,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     theme: ThemeData(
       useMaterial3: true,
       scaffoldBackgroundColor: canvas,
-      fontFamily: 'Segoe UI',
+      fontFamily: _mobile ? 'packages/maqtoop_ui/Maqtoob' : 'Segoe UI',
+      fontFamilyFallback: _mobile
+          ? const ['packages/maqtoop_ui/MaqtoobLatin']
+          : null,
       colorScheme: ColorScheme.fromSeed(
         seedColor: brandRed,
         primary: brandRed,
@@ -142,6 +151,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                   child: _MerchantHome(
                     controller: _controller!,
                     imagePicker: widget.imagePicker,
+                    mobile: _mobile,
                   ),
                 ),
                 if (_controller!.nativeFileDialogOpen)
@@ -160,6 +170,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               error: _configurationError,
               address: _address,
               configure: () => _editAddress(homeContext),
+              mobile: _mobile,
             ),
     ),
   );
@@ -215,11 +226,13 @@ class _Login extends StatefulWidget {
     required this.error,
     required this.address,
     required this.configure,
+    required this.mobile,
   });
   final MerchantController? controller;
   final String? error;
   final String address;
   final Future<void> Function() configure;
+  final bool mobile;
   @override
   State<_Login> createState() => _LoginState();
 }
@@ -252,6 +265,7 @@ class _LoginState extends State<_Login> {
   Widget build(BuildContext context) {
     final busy = widget.controller?.loginBusy == true;
     return Scaffold(
+      key: widget.mobile ? const Key('merchant-M01') : null,
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -268,18 +282,23 @@ class _LoginState extends State<_Login> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'مقطوب',
-                          style: TextStyle(
-                            fontSize: 42,
-                            color: brandRed,
-                            fontWeight: FontWeight.w800,
+                        if (widget.mobile)
+                          const _MerchantBrand()
+                        else
+                          const Text(
+                            'مقطوب',
+                            style: TextStyle(
+                              fontSize: 42,
+                              color: brandRed,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
-                        ),
                         const SizedBox(height: 8),
-                        const Text(
-                          'مساحة التاجر',
-                          style: TextStyle(
+                        Text(
+                          widget.mobile
+                              ? 'دخول إلى نظام التاجر'
+                              : 'مساحة التاجر',
+                          style: const TextStyle(
                             fontSize: 25,
                             fontWeight: FontWeight.bold,
                             color: ink,
@@ -363,6 +382,17 @@ class _LoginState extends State<_Login> {
                           onPressed: busy ? null : widget.configure,
                           child: const Text('إعداد الاتصال'),
                         ),
+                        if (widget.mobile)
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => const _AccountApproval(),
+                                    ),
+                                  ),
+                            child: const Text('حالة اعتماد الحساب'),
+                          ),
                         Text(
                           widget.address,
                           textDirection: TextDirection.ltr,
@@ -432,9 +462,14 @@ class _LoginState extends State<_Login> {
 }
 
 class _MerchantHome extends StatefulWidget {
-  const _MerchantHome({required this.controller, this.imagePicker});
+  const _MerchantHome({
+    required this.controller,
+    this.imagePicker,
+    required this.mobile,
+  });
   final MerchantController controller;
   final Future<PickedDraftImage?> Function()? imagePicker;
+  final bool mobile;
   @override
   State<_MerchantHome> createState() => _MerchantHomeState();
 }
@@ -446,12 +481,20 @@ class _MerchantHomeState extends State<_MerchantHome> {
   Timer? _draftDebounce;
   bool _detailRequested = false;
   DraftEditorController? _editor;
+  final _phoneRoutes = <String>['M03'];
+  bool _history = false;
   MerchantController get c => widget.controller;
   @override
   void didUpdateWidget(covariant _MerchantHome oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (c.detail == null && !c.detailBusy) _detailRequested = false;
     if (_editor != null && !_editor!.active) _disposeEditor();
+    if (c.suspended || c.selectedBranch == null) {
+      _history = false;
+      _phoneRoutes
+        ..clear()
+        ..add('M03');
+    }
   }
 
   void _editorChanged() {
@@ -474,7 +517,11 @@ class _MerchantHomeState extends State<_MerchantHome> {
       branchId: branchId,
       initial: initial,
     )..addListener(_editorChanged);
-    setState(() => _detailRequested = false);
+    setState(() {
+      _detailRequested = false;
+      _history = false;
+      if (widget.mobile && _phoneRoutes.last != 'M09') _phoneRoutes.add('M09');
+    });
   }
 
   void _closeEditor() {
@@ -483,6 +530,71 @@ class _MerchantHomeState extends State<_MerchantHome> {
     if (c.selectedBranch != null && !c.suspended) {
       unawaited(c.searchDrafts(c.query));
     }
+  }
+
+  void _routePhone(String id, {bool replace = false}) {
+    setState(() {
+      _history = false;
+      if (replace) _phoneRoutes.clear();
+      if (_phoneRoutes.isEmpty || _phoneRoutes.last != id) _phoneRoutes.add(id);
+    });
+  }
+
+  Future<void> _backPhone() async {
+    if (_history) {
+      setState(() => _history = false);
+    } else if (_editor != null && _phoneRoutes.last != 'M09') {
+      if (_editor!.busy) return;
+      setState(() => _phoneRoutes.removeLast());
+    } else if (_editor != null) {
+      if (_editor!.busy || _editor!.hasPending) return;
+      if (_editor!.dirty) {
+        final leave = await showDialog<bool>(
+          context: context,
+          builder: (dialog) => AlertDialog(
+            title: const Text('تعديلات غير محفوظة'),
+            content: const Text('ستُفقد تعديلات النموذج الحالية عند الرجوع.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialog),
+                child: const Text('متابعة التحرير'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('تجاهل والرجوع'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || leave != true || _editor == null) return;
+      }
+      _closeEditor();
+    } else if (_detailRequested && _phoneRoutes.last == 'M09') {
+      _back();
+    } else if (_phoneRoutes.length > 1) {
+      setState(() => _phoneRoutes.removeLast());
+    } else {
+      _routePhone('M03', replace: true);
+    }
+  }
+
+  Future<void> _submitPhoneDraft(
+    DraftEditorController editor, {
+    bool retry = false,
+  }) async {
+    await (retry ? editor.retry() : editor.submit());
+    final saved = editor.saved;
+    if (!mounted ||
+        !editor.active ||
+        saved?.state != 'pending_review' ||
+        _phoneRoutes.last != 'M13') {
+      return;
+    }
+    setState(() {
+      _phoneRoutes
+        ..clear()
+        ..addAll(['M09', 'M14']);
+    });
   }
 
   @override
@@ -498,7 +610,15 @@ class _MerchantHomeState extends State<_MerchantHome> {
   void _choose(BranchOption branch) {
     _draftDebounce?.cancel();
     _draftSearch.clear();
-    setState(() => _detailRequested = false);
+    setState(() {
+      _detailRequested = false;
+      _history = false;
+      if (widget.mobile) {
+        _phoneRoutes
+          ..clear()
+          ..add('M03');
+      }
+    });
     unawaited(c.selectBranch(branch));
   }
 
@@ -509,7 +629,10 @@ class _MerchantHomeState extends State<_MerchantHome> {
 
   void _back() {
     c.closeDetail();
-    setState(() => _detailRequested = false);
+    setState(() {
+      _detailRequested = false;
+      _history = false;
+    });
   }
 
   Future<void> _refresh() async {
@@ -548,13 +671,17 @@ class _MerchantHomeState extends State<_MerchantHome> {
                 ),
                 Expanded(
                   child: orders.isEmpty
-                      ? const Center(child: Text('لا توجد طلبات مخصصة لمتجرك بعد.'))
+                      ? const Center(
+                          child: Text('لا توجد طلبات مخصصة لمتجرك بعد.'),
+                        )
                       : ListView.builder(
                           itemCount: orders.length,
                           itemBuilder: (_, i) {
                             final o = orders[i];
                             return ListTile(
-                              title: Text('طلب #${o['orderId']} · ${o['skuName']}'),
+                              title: Text(
+                                'طلب #${o['orderId']} · ${o['skuName']}',
+                              ),
                               subtitle: Text(
                                 '${o['branchName']} · المبلغ: ${o['price']} · المستحق: ${o['payable'] ?? 'عند التسليم'}'
                                 '${o['pickupCode'] != null ? ' · رمز الاستلام: ${o['pickupCode']}' : ''}',
@@ -577,9 +704,8 @@ class _MerchantHomeState extends State<_MerchantHome> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
   }
@@ -660,7 +786,7 @@ class _MerchantHomeState extends State<_MerchantHome> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'مسوداتي',
+                    widget.mobile ? 'منتجات التاجر' : 'مسوداتي',
                     style: Theme.of(context).textTheme.headlineSmall,
                   ),
                   Text(
@@ -800,9 +926,11 @@ class _MerchantHomeState extends State<_MerchantHome> {
               onPressed: _back,
               icon: const Icon(Icons.arrow_forward),
             ),
-            const Text(
-              'تفاصيل المسودة',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            const Expanded(
+              child: Text(
+                'تفاصيل المسودة',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
             ),
           ],
         ),
@@ -831,6 +959,20 @@ class _MerchantHomeState extends State<_MerchantHome> {
                     : 'تعديل المسودة',
               ),
             ),
+          ),
+        if (widget.mobile && draft != null && !c.detailBusy)
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: () => setState(() => _history = true),
+                child: const Text('سجل النسخ والمقارنة'),
+              ),
+              OutlinedButton(
+                onPressed: () => _routePhone('M15'),
+                child: const Text('سعر الصنف وسعر الصرف'),
+              ),
+            ],
           ),
         Expanded(
           child: c.detailBusy
@@ -944,7 +1086,10 @@ class _MerchantHomeState extends State<_MerchantHome> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      widget.mobile ? _mobileHome(this, context) : _desktopHome(context);
+
+  Widget _desktopHome(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text(
         'مقطوب للتجار',
@@ -968,7 +1113,9 @@ class _MerchantHomeState extends State<_MerchantHome> {
         IconButton(
           key: const Key('merchantOrders'),
           tooltip: 'الطلبات والمستحقات',
-          onPressed: _editor != null || c.suspended ? null : _showMerchantOrders,
+          onPressed: _editor != null || c.suspended
+              ? null
+              : _showMerchantOrders,
           icon: const Icon(Icons.receipt_long),
         ),
         IconButton(

@@ -23,10 +23,12 @@ class DraftEditorPanel extends StatefulWidget {
     required this.editor,
     required this.onClose,
     this.pickImage,
+    this.openMerchantPage,
   });
   final DraftEditorController editor;
   final VoidCallback onClose;
   final Future<PickedDraftImage?> Function()? pickImage;
+  final ValueChanged<String>? openMerchantPage;
   @override
   State<DraftEditorPanel> createState() => _DraftEditorPanelState();
 }
@@ -66,6 +68,19 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
       if (entry.value.text != value) entry.value.text = value;
     }
     setState(() {});
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    final editor = e;
+    await editor.save();
+    if (mounted &&
+        editor.active &&
+        editor.saved != null &&
+        !editor.dirty &&
+        editor.error == null) {
+      widget.openMerchantPage?.call('M36');
+    }
   }
 
   @override
@@ -137,7 +152,9 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
               ),
               OutlinedButton.icon(
                 key: const Key('editor-warranty-add'),
-                onPressed: _editable && opts.length < 12 ? e.addWarrantyOption : null,
+                onPressed: _editable && opts.length < 12
+                    ? e.addWarrantyOption
+                    : null,
                 icon: const Icon(Icons.add),
                 label: const Text('إضافة خيار'),
               ),
@@ -177,12 +194,14 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
                 labelText: 'مدة الضمان (1..9999)',
                 border: OutlineInputBorder(),
               ),
-              onChanged: (v) => e.setWarrantyField(i, 'duration', int.tryParse(v.trim())),
+              onChanged: (v) =>
+                  e.setWarrantyField(i, 'duration', int.tryParse(v.trim())),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               key: Key('editor-warranty-unit-$i'),
-              initialValue: const ['day', 'month', 'year'].contains(opts[i]['unit'])
+              initialValue:
+                  const ['day', 'month', 'year'].contains(opts[i]['unit'])
                   ? opts[i]['unit'] as String
                   : '',
               decoration: const InputDecoration(
@@ -195,12 +214,20 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
                 DropdownMenuItem(value: 'month', child: Text('شهر')),
                 DropdownMenuItem(value: 'year', child: Text('سنة')),
               ],
-              onChanged: _editable ? (v) => e.setWarrantyField(i, 'unit', v) : null,
+              onChanged: _editable
+                  ? (v) => e.setWarrantyField(i, 'unit', v)
+                  : null,
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               key: Key('editor-warranty-guarantor-kind-$i'),
-              initialValue: const ['manufacturer', 'agent', 'supplier', 'other'].contains(opts[i]['guarantorKind'])
+              initialValue:
+                  const [
+                    'manufacturer',
+                    'agent',
+                    'supplier',
+                    'other',
+                  ].contains(opts[i]['guarantorKind'])
                   ? opts[i]['guarantorKind'] as String
                   : '',
               decoration: const InputDecoration(
@@ -209,12 +236,17 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
               ),
               items: const [
                 DropdownMenuItem(value: '', child: Text('غير محددة')),
-                DropdownMenuItem(value: 'manufacturer', child: Text('الشركة المصنّعة')),
+                DropdownMenuItem(
+                  value: 'manufacturer',
+                  child: Text('الشركة المصنّعة'),
+                ),
                 DropdownMenuItem(value: 'agent', child: Text('وكيل')),
                 DropdownMenuItem(value: 'supplier', child: Text('مورّد')),
                 DropdownMenuItem(value: 'other', child: Text('جهة أخرى')),
               ],
-              onChanged: _editable ? (v) => e.setWarrantyField(i, 'guarantorKind', v) : null,
+              onChanged: _editable
+                  ? (v) => e.setWarrantyField(i, 'guarantorKind', v)
+                  : null,
             ),
             const SizedBox(height: 10),
             for (final pair in const [
@@ -556,6 +588,20 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
                           ),
                         ),
                         const SizedBox(height: 24),
+                        if (widget.openMerchantPage case final open?)
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              TextButton(
+                                onPressed: () => open('M11'),
+                                child: const Text('توليد وصف'),
+                              ),
+                              TextButton(
+                                onPressed: () => open('M12'),
+                                child: const Text('توليد صورة'),
+                              ),
+                            ],
+                          ),
                         Wrap(
                           spacing: 12,
                           runSpacing: 12,
@@ -565,19 +611,15 @@ class _DraftEditorPanelState extends State<DraftEditorPanel> {
                               style: FilledButton.styleFrom(
                                 backgroundColor: _red,
                               ),
-                              onPressed: _editable
-                                  ? () {
-                                      if (_form.currentState!.validate()) {
-                                        unawaited(e.save());
-                                      }
-                                    }
-                                  : null,
+                              onPressed: _editable ? _save : null,
                               child: const Text('حفظ المسودة'),
                             ),
                             FilledButton(
                               key: const Key('editor-submit'),
                               onPressed: e.canSubmit && !_picking
-                                  ? e.submit
+                                  ? widget.openMerchantPage == null
+                                        ? e.submit
+                                        : () => widget.openMerchantPage!('M13')
                                   : null,
                               child: const Text('إرسال للمراجعة الداخلية'),
                             ),

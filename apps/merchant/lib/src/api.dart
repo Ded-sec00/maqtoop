@@ -376,6 +376,41 @@ class MerchantApi {
     }
   }
 
+  Future<PageData<MerchantRevision>> revisions(
+    String token,
+    String id, {
+    String? cursor,
+  }) => _decode(
+    _json(
+      'GET',
+      ['v1', 'merchant', 'catalog', 'submissions', id, 'revisions'],
+      token: token,
+      query: {'cursor': ?cursor},
+    ),
+    (data) => _page(data, MerchantRevision.fromJson),
+  );
+
+  Future<List<MerchantRevisionChange>> compareRevisions(
+    String token,
+    String id,
+    int from,
+    int to,
+  ) => _decode(
+    _json(
+      'GET',
+      ['v1', 'merchant', 'catalog', 'submissions', id, 'compare'],
+      token: token,
+      query: {'from': '$from', 'to': '$to'},
+    ),
+    (data) => (data['changes'] as List)
+        .map(
+          (item) => MerchantRevisionChange.fromJson(
+            Map<String, dynamic>.from(item as Map),
+          ),
+        )
+        .toList(growable: false),
+  );
+
   Future<List<Map<String, dynamic>>> orders(String token) async {
     final data = await _json('GET', ['v1', 'merchant', 'orders'], token: token);
     return ((data['items'] as List?) ?? const [])
