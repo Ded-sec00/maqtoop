@@ -3,7 +3,7 @@ part of 'app.dart';
 const _merchantTabs = ['M03', 'M04', 'M09', 'M22', 'M30'];
 const _merchantTitles = {
   'M01': 'دخول التاجر',
-  'M02': 'اختيار الفرع',
+  'M02': 'اختيار الفرع بعد الدخول',
   'M03': 'نظرة عامة',
   'M04': 'طلبات التاجر',
   'M05': 'تجهيز الحصة',
@@ -100,7 +100,7 @@ class _MerchantBrand extends StatelessWidget {
     alignment: AlignmentDirectional.centerStart,
     child: Image.asset(
       'assets/merchant-logo.png',
-      height: 48,
+      height: 35,
       semanticLabel: 'مقطوب',
     ),
   );
@@ -162,6 +162,8 @@ Widget _mobileHome(_MerchantHomeState state, BuildContext context) {
         automaticallyImplyLeading: false,
         backgroundColor: Colors.white,
         centerTitle: true,
+        toolbarHeight: 46,
+        surfaceTintColor: Colors.transparent,
         leadingWidth: page == 'M03' ? 68 : null,
         leading: page == 'M03'
             ? const Padding(
@@ -173,6 +175,7 @@ Widget _mobileHome(_MerchantHomeState state, BuildContext context) {
             : null,
         title: Text(
           _merchantTitles[page]!,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
@@ -195,7 +198,7 @@ Widget _mobileHome(_MerchantHomeState state, BuildContext context) {
       body: SafeArea(
         bottom: !showTabs,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: const EdgeInsets.fromLTRB(11, 11, 11, 0),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -230,7 +233,7 @@ Widget _mobileHome(_MerchantHomeState state, BuildContext context) {
                 ),
               ),
               child: NavigationBar(
-                height: 60,
+                height: 50,
                 selectedIndex: selected,
                 labelBehavior: MediaQuery.textScalerOf(context).scale(10) > 14
                     ? NavigationDestinationLabelBehavior.onlyShowSelected
@@ -437,10 +440,41 @@ Widget _merchantPhoneBody(_MerchantHomeState state, String page) {
   } else if (page == 'M13' && editor?.saved != null) {
     final saved = editor!.saved!;
     panels.addAll([
-      _Info('المنتج', saved.title),
-      _Info('سعر التوريد المقترح', '${saved.content['supplyAmount']} ر.ي'),
-      _Info('الكمية المقترحة', '${saved.content['initialQuantity']}'),
-      _Info('الصور المرفقة', '${saved.mediaIds.length}'),
+      _PhoneCard(
+        child: Padding(
+          padding: const EdgeInsets.all(11),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  saved.title,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              _StateBadge(saved.state),
+            ],
+          ),
+        ),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(vertical: 7),
+        child: Text(
+          'ما سيتم إرساله',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
+      _PhoneCard(
+        child: Column(
+          children: [
+            _Info(
+              'سعر التوريد المقترح',
+              '${saved.content['supplyAmount']} ر.ي',
+            ),
+            _Info('الكمية المقترحة', '${saved.content['initialQuantity']}'),
+            _Info('الصور المرفقة', '${saved.mediaIds.length}'),
+          ],
+        ),
+      ),
       const _Notice('يُرسل إلى المراجعة الداخلية. النشر والبيع غير مفعّلين.'),
       if (editor.error case final String error) _Notice(error, error: true),
       FilledButton(

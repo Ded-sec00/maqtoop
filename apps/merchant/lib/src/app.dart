@@ -261,9 +261,215 @@ class _LoginState extends State<_Login> {
     super.dispose();
   }
 
+  Widget _mobileLogin(bool busy) => Scaffold(
+    key: const Key('merchant-M01'),
+    appBar: AppBar(
+      title: const Text(
+        'دخول التاجر',
+        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+      ),
+      centerTitle: true,
+      toolbarHeight: 46,
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      actions: [
+        IconButton(
+          tooltip: 'إعداد الاتصال',
+          onPressed: busy ? null : widget.configure,
+          icon: const _MerchantIcon('b771326021fb6333fe8c'),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(11),
+                  child: Form(
+                    key: _form,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const _PhoneCard(
+                          child: Padding(
+                            padding: EdgeInsets.all(11),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'دخول إلى نظام التاجر',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                SizedBox(height: 4),
+                                Text(
+                                  'استخدم حساب متجرك المعتمد لدى مقطوب.',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: Color(0xff626775),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const Text(
+                          'اسم المستخدم',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        TextFormField(
+                          key: const Key('loginName'),
+                          controller: _user,
+                          enabled: !busy,
+                          textDirection: TextDirection.ltr,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.username],
+                          style: const TextStyle(fontSize: 11),
+                          decoration: _merchantLoginField(
+                            'اسم المستخدم',
+                            const _MerchantIcon('c2fba95f479cb092b420'),
+                          ),
+                          validator: (value) => (value ?? '').trim().isEmpty
+                              ? 'أدخل اسم المستخدم'
+                              : null,
+                        ),
+                        const SizedBox(height: 7),
+                        const Text(
+                          'كلمة المرور',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        TextFormField(
+                          key: const Key('password'),
+                          controller: _password,
+                          enabled: !busy,
+                          obscureText: _obscure,
+                          textDirection: TextDirection.ltr,
+                          autofillHints: const [AutofillHints.password],
+                          style: const TextStyle(fontSize: 11),
+                          decoration: _merchantLoginField(
+                            'كلمة المرور',
+                            IconButton(
+                              tooltip: _obscure
+                                  ? 'إظهار كلمة المرور'
+                                  : 'إخفاء كلمة المرور',
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() => _obscure = !_obscure),
+                              icon: _obscure
+                                  ? const _MerchantIcon('72e5d2858739d65a5e67')
+                                  : const Icon(
+                                      Icons.visibility_off_outlined,
+                                      size: 16,
+                                    ),
+                            ),
+                          ),
+                          onFieldSubmitted: (_) => _login(),
+                          validator: (value) =>
+                              (value ?? '').isEmpty ? 'أدخل كلمة المرور' : null,
+                        ),
+                        if (widget.error ?? widget.controller?.error
+                            case final String error) ...[
+                          const SizedBox(height: 8),
+                          _Notice(error, error: true),
+                        ],
+                        TextButton(
+                          onPressed: busy
+                              ? null
+                              : () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => const _AccountApproval(),
+                                  ),
+                                ),
+                          child: const Text(
+                            'حالة اعتماد الحساب',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ),
+                        const DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0xffeaf0ff),
+                            borderRadius: BorderRadius.all(Radius.circular(9)),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.all(9),
+                            child: Text(
+                              'إذا كان حسابك بانتظار الاعتماد، تواصل مع إدارة مقطوب.',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: Color(0xff2454aa),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Container(
+                width: double.infinity,
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(11, 8, 11, 9),
+                child: FilledButton(
+                  key: const Key('signIn'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(31),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    textStyle: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'packages/maqtoop_ui/Maqtoob',
+                    ),
+                  ),
+                  onPressed: busy || widget.controller == null ? null : _login,
+                  child: Text(busy ? 'جارٍ تسجيل الدخول…' : 'دخول'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  InputDecoration _merchantLoginField(String label, Widget icon) {
+    final border = OutlineInputBorder(
+      borderSide: const BorderSide(color: Color(0xffdedfe6)),
+      borderRadius: BorderRadius.circular(8),
+    );
+    return InputDecoration(
+      label: Semantics(label: label, child: const SizedBox.shrink()),
+      isDense: true,
+      filled: true,
+      fillColor: Colors.white,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      suffixIcon: Center(widthFactor: 1, child: icon),
+      suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      border: border,
+      enabledBorder: border,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = widget.controller?.loginBusy == true;
+    if (widget.mobile) return _mobileLogin(busy);
     return Scaffold(
       key: widget.mobile ? const Key('merchant-M01') : null,
       body: Center(
