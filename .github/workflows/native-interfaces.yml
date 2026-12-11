@@ -64,3 +64,85 @@ jobs:
         working-directory: apps/courier
       - run: flutter test --no-pub
         working-directory: apps/courier
+
+  mobile-android:
+    name: Android emulator (${{ matrix.role }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: customer
+            title: الدخول
+          - role: courier
+            title: دخول المندوب
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: flutter/flutter
+          ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          path: .ci-flutter
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build Android debug APK
+        working-directory: apps/${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          export PATH="$GITHUB_WORKSPACE/.ci-flutter/bin:$JAVA_HOME_21_X64/bin:$PATH"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -type f -name sdkmanager -print -quit)"
+          fi
+          test -x "$sdkmanager"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          dirname "$sdkmanager" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          flutter config --jdk-dir "$JAVA_HOME"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/android-central.gradle" <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url = uri(mirror) }
+                  gradlePluginPortal()
+              }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --no-pub --target-platform android-x64
+      - name: Launch APK and open the connection dialog on Android
+        env:
+          ROLE: ${{ matrix.role }}
+          SCREEN_TITLE: ${{ matrix.title }}
+        run: |
+          set -euo pipefail
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install emulator "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/maqtoop-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name maqtoop-ci --package "$image" --path "$ANDROID_AVD_HOME/maqtoop-ci.avd"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx maqtoop-ci
+          "$ANDROID_HOME/emulator/emulator" -avd maqtoop-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/maqtoop-emulator.log" 2>&1 &
+          trap 'result=$?; if (( result )); then tail -n 35 "$RUNNER_TEMP/maqtoop-emulator.log"; fi; adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 180 adb wait-for-device
+          for ((seconds=0; seconds<240; seconds+=2)); do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb install "apps/$ROLE/build/app/outputs/flutter-apk/app-debug.apk"
+          adb shell am start -W -n "com.maqtoop.maqtoop_$ROLE/.MainActivity"
+          python scripts/design/verify_android_entry.py "$SCREEN_TITLE"

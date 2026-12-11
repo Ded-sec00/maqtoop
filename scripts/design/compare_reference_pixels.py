@@ -52,6 +52,8 @@ def main():
     parser.add_argument('--native', type=Path, action='append', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--platform', choices=('mobile', 'windows', 'all'), default='all')
+    parser.add_argument('--role', choices=('admin', 'customer', 'courier', 'merchant'),
+                        action='append', help='Limit comparisons to selected roles.')
     parser.add_argument('--require-exact', action='store_true')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
@@ -60,6 +62,8 @@ def main():
     screens = []
     for screen in manifest['screens']:
         if args.platform not in ('all', screen['platform']):
+            continue
+        if args.role and screen['role'] not in args.role:
             continue
         name = screen['id']
         reference = args.reference / f'{name}.png'

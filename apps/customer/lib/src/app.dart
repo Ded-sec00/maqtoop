@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:maqtoop_ui/mobile_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
+
+part 'customer_reference.dart';
 
 const _defaultApiUrl = String.fromEnvironment(
   'MAQTOOP_API_URL',
@@ -11,7 +14,16 @@ const _defaultApiUrl = String.fromEnvironment(
 );
 
 const _accentRed = Color(0xffe60022);
-const _bgColor = Color(0xfff6f6f8);
+
+class _Checkout {
+  _Checkout(this.quoteId, this.paymentMethod);
+
+  final String quoteId;
+  final String paymentMethod;
+  final reservationKey = newIdempotencyKey('chk');
+  final confirmationKey = newIdempotencyKey('confirm');
+  String? attemptId;
+}
 
 class CustomerLiveApp extends StatefulWidget {
   const CustomerLiveApp({super.key, this.initialUrl});
@@ -29,6 +41,8 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
   bool _busy = false;
   String? _statusMessage;
   int _tabIndex = 0;
+  String _catalogQuery = '';
+  _Checkout? _pendingCheckout;
 
   List<CatalogItem> _catalog = const [];
   List<CustomerAddress> _addresses = const [];
@@ -36,8 +50,12 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
   List<Map<String, dynamic>> _giftCards = const [];
   final Map<String, Uint8List> _imageCache = {};
 
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  BuildContext get _dialogContext =>
+      _navigatorKey.currentState!.overlay!.context;
   final _loginController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _searchController = TextEditingController();
 
   @override
   void initState() {
@@ -58,6 +76,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
     WidgetsBinding.instance.removeObserver(this);
     _loginController.dispose();
     _passwordController.dispose();
+    _searchController.dispose();
     _api.close();
     super.dispose();
   }
@@ -69,6 +88,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       _passwordController.clear();
+      _navigatorKey.currentState?.popUntil((route) => route.isFirst);
       if (mounted) setState(() => _privacyCovered = true);
     } else if (state == AppLifecycleState.resumed) {
       _revalidateSession();
@@ -80,13 +100,16 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
     if (s == null) return;
     try {
       await _api.verifyMe(s.token);
-      if (mounted) setState(() => _privacyCovered = false);
+      if (mounted && _session == s) {
+        setState(() => _privacyCovered = false);
+        await _refreshAll();
+      }
     } on CustomerApiException catch (e) {
+      if (!mounted || _session != s) return;
       if (e.status == 401 || e.status == 403) {
         _purgeSession(e.message);
       } else if (mounted) {
         setState(() {
-          _privacyCovered = false;
           _statusMessage = e.message;
         });
       }
@@ -95,10 +118,15 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
 
   void _purgeSession([String? message]) {
     _passwordController.clear();
+    _searchController.clear();
     _imageCache.clear();
     if (!mounted) return;
     setState(() {
       _session = null;
+      _pendingCheckout = null;
+      _tabIndex = 0;
+      _catalogQuery = '';
+      _busy = false;
       _privacyCovered = false;
       _catalog = const [];
       _addresses = const [];
@@ -109,6 +137,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
   }
 
   Future<void> _login() async {
+    if (_busy) return;
     final user = _loginController.text.trim();
     final pass = _passwordController.text;
     _passwordController.clear();
@@ -161,30 +190,34 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         if (item.mediaIds.isNotEmpty) {
           final assetId = item.mediaIds.first;
           if (!_imageCache.containsKey(assetId)) {
-            _api.fetchMedia(s.token, item.skuId, assetId).then((bytes) {
-              if (mounted && _session?.token == s.token) {
-                setState(() => _imageCache[assetId] = bytes);
-              }
-            }).catchError((_) {});
+            _api
+                .fetchMedia(s.token, item.skuId, assetId)
+                .then((bytes) {
+                  if (mounted && _session?.token == s.token) {
+                    setState(() => _imageCache[assetId] = bytes);
+                  }
+                })
+                .catchError((_) {});
           }
         }
       }
     } on CustomerApiException catch (e) {
+      if (!mounted || _session != s) return;
       if (e.status == 401 || e.status == 403) {
         _purgeSession(e.message);
       } else if (mounted) {
         setState(() => _statusMessage = e.message);
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _session == s) setState(() => _busy = false);
     }
   }
 
   Future<void> _configureServerDialog() async {
-    final controller = TextEditingController(text: _api.baseUri.toString());
+    var enteredUrl = _api.baseUri.toString();
     String? err;
     final next = await showDialog<Uri>(
-      context: context,
+      context: _dialogContext,
       builder: (context) => StatefulBuilder(
         builder: (context, setDlg) => AlertDialog(
           title: const Text('إعداد عنوان الخادم'),
@@ -193,8 +226,9 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
             children: [
               const Text('أدخل رابط HTTPS لخادم مقطوب التجريبي:'),
               const SizedBox(height: 10),
-              TextField(
-                controller: controller,
+              TextFormField(
+                initialValue: enteredUrl,
+                onChanged: (value) => enteredUrl = value,
                 textDirection: TextDirection.ltr,
                 decoration: InputDecoration(
                   labelText: 'Server URL',
@@ -212,7 +246,7 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
             FilledButton(
               onPressed: () {
                 try {
-                  final u = validateMaqtoopServerUri(controller.text);
+                  final u = validateMaqtoopServerUri(enteredUrl);
                   Navigator.pop(context, u);
                 } on CustomerApiException catch (e) {
                   setDlg(() => err = e.message);
@@ -224,8 +258,8 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ),
       ),
     );
-    controller.dispose();
-    if (next != null) {
+
+    if (next != null && mounted) {
       setState(() {
         _api.updateBaseUri(next);
         _statusMessage = 'تم تحديث عنوان الخادم: $next';
@@ -235,10 +269,14 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
 
   Future<void> _openBuySheet(CatalogItem item) async {
     final s = _session;
-    if (s == null) return;
+    if (s == null || _busy) return;
+    if (_pendingCheckout != null) {
+      await _resumeCheckout();
+      return;
+    }
     if (_addresses.isEmpty) {
       await _addAddressDialog();
-      if (_addresses.isEmpty) return;
+      if (_addresses.isEmpty || _session != s) return;
     }
     var selectedOpt = item.warrantyOptions.isEmpty
         ? null
@@ -246,112 +284,115 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
     var selectedAddr = _addresses.first;
     var paymentMethod = 'prepaid';
     if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    await _showCustomerSheet<void>(
+      context: _dialogContext,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheet) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              18,
-              18,
-              18,
-              MediaQuery.of(ctx).viewInsets.bottom + 18,
+        builder: (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _referenceRow(
+              title: item.title,
+              subtitle: 'المتوفر بالمخزون: ${item.availableStock}',
             ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    item.title,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text('المتوفر بالمخزون: ${item.availableStock}'),
-                  if (item.warrantyOptions.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    const Text(
-                      'خيار الضمان والسعر المعتمد:',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    ...item.warrantyOptions.map(
-                      (w) {
-                        final selected = selectedOpt?.optionIndex == w.optionIndex;
-                        return ListTile(
-                          leading: Icon(
-                            selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                            color: selected ? _accentRed : null,
-                          ),
-                          onTap: () => setSheet(() => selectedOpt = w),
-                          title: Text(
-                            '${w.duration} ${w.unit == 'year' ? 'سنة' : w.unit == 'month' ? 'شهر' : 'يوم'} · ${w.saleAmount} ر.ي',
-                          ),
-                          subtitle: Text('${w.guarantorName} — ${w.coverage}'),
-                        );
-                      },
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                  const Text(
-                    'عنوان التوصيل في صنعاء:',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  DropdownButton<String>(
-                    isExpanded: true,
-                    value: selectedAddr.addressId,
-                    items: _addresses
-                        .map(
-                          (a) => DropdownMenuItem(
-                            value: a.addressId,
-                            child: Text(
-                              '${a.label}${a.roadDistanceKm != null ? ' (${a.roadDistanceKm} كم)' : ' (بدون مسافة)'}',
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (id) {
-                      final match = _addresses.firstWhere((a) => a.addressId == id);
-                      setSheet(() => selectedAddr = match);
-                    },
-                  ),
-                  if (item.codEligible) ...[
-                    const SizedBox(height: 8),
-                    const Text(
-                      'طريقة الدفع:',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'prepaid', label: Text('دفع مسبق')),
-                        ButtonSegment(value: 'cod', label: Text('عند الاستلام COD')),
-                      ],
-                      selected: {paymentMethod},
-                      onSelectionChanged: (v) =>
-                          setSheet(() => paymentMethod = v.first),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: _accentRed),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      _executeCheckoutFlow(
-                        item: item,
-                        optionIndex: selectedOpt?.optionIndex,
-                        addressId: selectedAddr.addressId,
-                        paymentMethod: paymentMethod,
-                      );
-                    },
-                    child: const Text('متابعة الحجز والتأكيد'),
-                  ),
-                ],
+            if (item.warrantyOptions.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'خيار الضمان والسعر المعتمد:',
+                style: _referenceHeading,
               ),
+              ...item.warrantyOptions.map((w) {
+                final selected = selectedOpt?.optionIndex == w.optionIndex;
+                return Material(
+                  color: selected ? _referenceRose : Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: const BorderSide(color: _referenceBorder),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => setSheet(() => selectedOpt = w),
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: _referenceRow(
+                        leading: Icon(
+                          selected
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          size: 18,
+                          color: selected ? _accentRed : _referenceMuted,
+                        ),
+                        title:
+                            '${w.duration} ${w.unit == 'year'
+                                ? 'سنة'
+                                : w.unit == 'month'
+                                ? 'شهر'
+                                : 'يوم'} · ${w.saleAmount} ر.ي',
+                        subtitle: '${w.guarantorName} — ${w.coverage}',
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
+            const SizedBox(height: 8),
+            const Text('عنوان التوصيل في صنعاء:', style: _referenceHeading),
+            const SizedBox(height: 5),
+            DropdownButtonFormField<String>(
+              isExpanded: true,
+              initialValue: selectedAddr.addressId,
+              decoration: _referenceField(),
+              items: _addresses
+                  .map(
+                    (a) => DropdownMenuItem(
+                      value: a.addressId,
+                      child: Text(
+                        '${a.label}${a.roadDistanceKm != null ? ' (${a.roadDistanceKm} كم)' : ' (بدون مسافة)'}',
+                        overflow: TextOverflow.ellipsis,
+                        style: _referenceBody,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (id) {
+                if (id == null) return;
+                final match = _addresses.firstWhere((a) => a.addressId == id);
+                setSheet(() => selectedAddr = match);
+              },
             ),
-          ),
+            if (item.codEligible) ...[
+              const SizedBox(height: 8),
+              const Text('طريقة الدفع:', style: _referenceHeading),
+              SegmentedButton<String>(
+                style: ButtonStyle(
+                  textStyle: const WidgetStatePropertyAll(_referenceBody),
+                  visualDensity: VisualDensity.compact,
+                  shape: WidgetStatePropertyAll(
+                    RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+                segments: const [
+                  ButtonSegment(value: 'prepaid', label: Text('دفع مسبق')),
+                  ButtonSegment(value: 'cod', label: Text('عند الاستلام COD')),
+                ],
+                selected: {paymentMethod},
+                onSelectionChanged: (v) =>
+                    setSheet(() => paymentMethod = v.first),
+              ),
+            ],
+            const SizedBox(height: 16),
+            _referencePrimary('مراجعة عرض السعر', () {
+              Navigator.pop(ctx);
+              _executeCheckoutFlow(
+                item: item,
+                optionIndex: selectedOpt?.optionIndex,
+                address: selectedAddr,
+                paymentMethod: paymentMethod,
+              );
+            }),
+          ],
         ),
       ),
     );
@@ -360,11 +401,11 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
   Future<void> _executeCheckoutFlow({
     required CatalogItem item,
     int? optionIndex,
-    required String addressId,
+    required CustomerAddress address,
     required String paymentMethod,
   }) async {
     final s = _session;
-    if (s == null) return;
+    if (s == null || _busy || _pendingCheckout != null) return;
     setState(() {
       _busy = true;
       _statusMessage = null;
@@ -373,129 +414,270 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
       final quote = await _api.createQuote(
         s.token,
         skuId: item.skuId,
-        deliveryAddressId: addressId,
+        deliveryAddressId: address.addressId,
         optionIndex: optionIndex,
         paymentMethod: paymentMethod,
       );
-      final quoteId = quote['quoteId'].toString();
-      await _api.reserveCheckout(s.token, quoteId);
-
-      if (paymentMethod == 'cod') {
-        await _api.confirmCod(s.token, quoteId);
-        if (mounted) {
-          setState(() {
-            _statusMessage = 'تم تأكيد طلب الدفع عند الاستلام (#$quoteId).';
-            _tabIndex = 1;
-          });
-        }
-        await _refreshAll();
+      if (!mounted || _session != s || _privacyCovered) return;
+      final tender = paymentMethod == 'cod'
+          ? 'الدفع عند الاستلام'
+          : 'الدفع المسبق';
+      final accepted = await _navigatorKey.currentState!.push<bool>(
+        MaterialPageRoute(
+          builder: (_) => _CustomerFormPage(
+            title: 'إتمام الطلب',
+            submitLabel: 'تأكيد الحجز',
+            onSubmit: (context) => Navigator.pop(context, true),
+            children: [
+              _referenceLabeledPanel(
+                'يوصل إلى',
+                _referencePanel(
+                  radius: 10,
+                  padding: const EdgeInsets.all(8),
+                  child: _referenceRow(
+                    title: address.label,
+                    leading: _referenceIcon('cc2109982ef3a94bdc01'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 7),
+              _referenceLabeledPanel(
+                'المنتجات',
+                _referencePanel(
+                  radius: 10,
+                  padding: const EdgeInsets.all(8),
+                  child: _referenceRow(title: item.title, subtitle: 'الكمية ١'),
+                ),
+              ),
+              const SizedBox(height: 7),
+              _referenceLabeledPanel(
+                'ملخص الدفع',
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(tender, style: _referenceCaption),
+                    const Divider(height: 13, color: _referenceBorder),
+                    _referenceRow(
+                      title: 'الإجمالي',
+                      trailing: Text(
+                        '${quote['amount']} ر.ي',
+                        style: _referenceHeading,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 7),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: _referenceBlueSurface,
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Row(
+                  children: [
+                    _referenceIcon('67434c2aa0d96b8e7376', size: 14),
+                    const SizedBox(width: 6),
+                    const Flexible(
+                      child: Text(
+                        'تُحجز الكمية 15 دقيقة بعد التأكيد.',
+                        style: TextStyle(fontSize: 10, color: _referenceBlue),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (accepted != true || !mounted || _session != s || _privacyCovered) {
         return;
       }
-
-      final attempt = await _api.startPayment(s.token, quoteId);
-      final attemptId = attempt['attemptId'].toString();
-      var state = attempt['status'].toString();
-      for (var i = 0; i < 6 && state != 'collected' && state != 'failed'; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 800));
-        final polled = await _api.getPaymentAttempt(s.token, attemptId);
-        state = polled['status'].toString();
-      }
-      final checkout = await _api.getCheckout(s.token, quoteId);
-      if (mounted) {
-        final orderId = checkout['orderId']?.toString();
-        setState(() {
-          _statusMessage = orderId != null
-              ? 'تم الدفع وتأكيد الطلب (#$orderId) وإصدار بطاقة الضمان.'
-              : 'تم بدء محاولة الدفع (#$attemptId · $state). تفقد حالة الطلب.';
-          if (orderId != null) _tabIndex = 1;
-        });
-      }
-      await _refreshAll();
+      _pendingCheckout = _Checkout(quote['quoteId'].toString(), paymentMethod);
     } on CustomerApiException catch (e) {
+      if (!mounted || _session != s) return;
       if (e.status == 401 || e.status == 403) {
         _purgeSession(e.message);
       } else if (mounted) {
         setState(() => _statusMessage = e.message);
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && _session == s) setState(() => _busy = false);
+    }
+    if (_pendingCheckout != null) await _resumeCheckout();
+  }
+
+  Future<void> _resumeCheckout() async {
+    final s = _session;
+    final pending = _pendingCheckout;
+    if (s == null || pending == null || _busy || _privacyCovered) return;
+    setState(() => _busy = true);
+    try {
+      if (pending.attemptId == null) {
+        await _api.reserveCheckout(
+          s.token,
+          pending.quoteId,
+          key: pending.reservationKey,
+        );
+        if (!mounted || _session != s || _privacyCovered) return;
+        if (pending.paymentMethod == 'cod') {
+          await _api.confirmCod(
+            s.token,
+            pending.quoteId,
+            key: pending.confirmationKey,
+          );
+        } else {
+          final started = await _api.startPayment(
+            s.token,
+            pending.quoteId,
+            key: pending.confirmationKey,
+          );
+          pending.attemptId = started['attemptId'] as String;
+        }
+      }
+      if (!mounted || _session != s) return;
+      String? paymentStatus;
+      if (pending.attemptId case final id?) {
+        final attempt = await _api.getPaymentAttempt(s.token, id);
+        paymentStatus = attempt['status'] as String?;
+      }
+      if (!mounted || _session != s) return;
+      final result = await _api.getCheckout(s.token, pending.quoteId);
+      if (!mounted || _session != s) return;
+      final orderId = result['orderId'];
+      final unallocated = orderId == null && paymentStatus == 'collected';
+      setState(() {
+        if (orderId != null) {
+          _pendingCheckout = null;
+          _tabIndex = 1;
+        } else if (paymentStatus == 'failed') {
+          _pendingCheckout = null;
+        }
+        _statusMessage = switch ((orderId, paymentStatus, unallocated)) {
+          (final id?, _, _) => 'تم تأكيد الطلب #$id.',
+          (_, 'failed', _) => 'أفادت جهة الدفع بفشل المحاولة.',
+          (_, _, true) =>
+            'تم تحصيل الدفعة ولم يُنشأ الطلب. راجع خدمة العملاء برقم ${pending.quoteId}.',
+          _ => 'الطلب ينتظر تأكيد الدفع من الجهة المعتمدة.',
+        };
+      });
+      if (orderId != null) await _refreshAll();
+    } on CustomerApiException catch (e) {
+      if (!mounted || _session != s) return;
+      if (e.status == 401 || e.status == 403) {
+        _purgeSession(e.message);
+      } else {
+        setState(() {
+          if (pending.attemptId == null &&
+              (e.code == 'QUOTE_EXPIRED' || e.code == 'OUT_OF_STOCK')) {
+            _pendingCheckout = null;
+          }
+          _statusMessage = e.message;
+        });
+      }
+    } finally {
+      if (mounted && _session == s) setState(() => _busy = false);
     }
   }
 
   Future<void> _addAddressDialog() async {
     final s = _session;
     if (s == null) return;
-    final labelCtrl = TextEditingController();
-    final distCtrl = TextEditingController(text: '3.5');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('إضافة عنوان في صنعاء'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+    var addressLabel = '';
+    final formKey = GlobalKey<FormState>();
+    final ok = await _navigatorKey.currentState!.push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _CustomerFormPage(
+          title: 'إضافة عنوان',
+          formKey: formKey,
+          submitLabel: 'حفظ العنوان',
+          onSubmit: (context) {
+            if (formKey.currentState!.validate()) Navigator.pop(context, true);
+          },
           children: [
-            TextField(
-              controller: labelCtrl,
-              decoration: const InputDecoration(labelText: 'الوصف (مثال: حدة - شارع ١٤)'),
+            _referenceLabeledPanel(
+              'المحافظة',
+              const Text('صنعاء', style: _referenceBody),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: distCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'المسافة بالكيلومتر (صنعاء)'),
+            const SizedBox(height: 12),
+            _referenceLabeledPanel(
+              'وصف الموقع',
+              TextFormField(
+                onChanged: (value) => addressLabel = value,
+                style: _referenceBody,
+                decoration: _referenceField(hint: 'مثال: حدة - شارع ١٤'),
+                validator: (value) => (value?.trim().length ?? 0) < 2
+                    ? 'أدخل وصفًا للعنوان.'
+                    : null,
+              ),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حفظ')),
-        ],
       ),
     );
-    if (ok == true && labelCtrl.text.trim().length >= 2) {
+    if (ok == true &&
+        mounted &&
+        _session == s &&
+        !_privacyCovered &&
+        addressLabel.trim().length >= 2) {
       try {
-        await _api.createAddress(
-          s.token,
-          label: labelCtrl.text,
-          roadDistanceKm: double.tryParse(distCtrl.text.trim()),
-        );
+        await _api.createAddress(s.token, label: addressLabel);
         await _refreshAll();
       } on CustomerApiException catch (e) {
         if (mounted) setState(() => _statusMessage = e.message);
       }
     }
-    labelCtrl.dispose();
-    distCtrl.dispose();
   }
 
   Future<void> _tipCourierDialog(CustomerOrderSummary order) async {
     final s = _session;
     if (s == null) return;
-    final amtCtrl = TextEditingController(text: '500');
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('إكرامية للمندوب · طلب #${order.orderId}'),
-        content: TextField(
-          controller: amtCtrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'المبلغ بالريال اليمني'),
+    var amount = '500';
+    final formKey = GlobalKey<FormState>();
+    final ok = await _navigatorKey.currentState!.push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _CustomerFormPage(
+          title: 'أسعد مندوب التوصيل',
+          formKey: formKey,
+          submitLabel: 'إرسال إكرامية للمندوب',
+          onSubmit: (context) {
+            if (formKey.currentState!.validate()) Navigator.pop(context, true);
+          },
+          children: [
+            _referenceLabeledPanel(
+              'شكرًا لمندوبك',
+              Text(
+                'طلب #${order.orderId} · ${order.skuName}',
+                style: _referenceBody,
+              ),
+            ),
+            const SizedBox(height: 7),
+            _referenceLabeledPanel(
+              'قيمة الهدية',
+              TextFormField(
+                initialValue: amount,
+                onChanged: (value) => amount = value,
+                keyboardType: TextInputType.number,
+                decoration: _referenceField(label: 'المبلغ بالريال اليمني'),
+                style: _referenceBody,
+                validator: (value) => (value?.trim().isEmpty ?? true)
+                    ? 'أدخل مبلغ الإكرامية.'
+                    : null,
+              ),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إرسال')),
-        ],
       ),
     );
-    if (ok == true && amtCtrl.text.trim().isNotEmpty) {
+    if (ok == true && amount.trim().isNotEmpty) {
       try {
-        await _api.sendTip(s.token, order.orderId, amtCtrl.text.trim());
+        await _api.sendTip(s.token, order.orderId, amount.trim());
         await _refreshAll();
       } on CustomerApiException catch (e) {
         if (mounted) setState(() => _statusMessage = e.message);
       }
     }
-    amtCtrl.dispose();
   }
 
   @override
@@ -503,86 +685,30 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
     return MaterialApp(
       title: 'مقطوب | العميل',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        fontFamily: 'packages/maqtoop_ui/Maqtoob',
-        scaffoldBackgroundColor: _bgColor,
-        colorScheme: ColorScheme.fromSeed(seedColor: _accentRed),
-        useMaterial3: true,
-      ),
+      theme: maqtoopMobileTheme(),
+      navigatorKey: _navigatorKey,
       builder: (context, child) =>
           Directionality(textDirection: TextDirection.rtl, child: child!),
       home: _session == null
           ? _buildLoginScreen()
           : _privacyCovered
-              ? _buildPrivacyScreen()
-              : _buildMainShell(),
+          ? _buildPrivacyScreen()
+          : _buildMainShell(),
     );
   }
 
-  Widget _buildLoginScreen() => Scaffold(
-    body: SafeArea(
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Text(
-                    'مقطوب | بوابة العميل',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 6),
-                  Text('الخادم: ${_api.baseUri}', textDirection: TextDirection.ltr),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _loginController,
-                    textDirection: TextDirection.ltr,
-                    decoration: const InputDecoration(
-                      labelText: 'اسم حساب العميل',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _passwordController,
-                    obscureText: true,
-                    textDirection: TextDirection.ltr,
-                    decoration: const InputDecoration(
-                      labelText: 'كلمة المرور',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  if (_statusMessage != null) ...[
-                    const SizedBox(height: 10),
-                    Text(_statusMessage!, style: const TextStyle(color: _accentRed)),
-                  ],
-                  const SizedBox(height: 16),
-                  FilledButton(
-                    style: FilledButton.styleFrom(backgroundColor: _accentRed),
-                    onPressed: _busy ? null : _login,
-                    child: _busy
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                          )
-                        : const Text('تسجيل الدخول'),
-                  ),
-                  TextButton(
-                    onPressed: _busy ? null : _configureServerDialog,
-                    child: const Text('إعداد عنوان الخادم'),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
+  Widget _buildLoginScreen() => MaqtoopMobileSignIn(
+    title: 'الدخول',
+    heading: 'أهلًا بك في مقطوب',
+    description: 'ادخل بحساب العميل للمتابعة.',
+    accountLabel: 'اسم حساب العميل',
+    submitLabel: 'تسجيل الدخول',
+    account: _loginController,
+    password: _passwordController,
+    busy: _busy,
+    status: _statusMessage,
+    onSubmit: _login,
+    onConfigureServer: _configureServerDialog,
   );
 
   Widget _buildPrivacyScreen() => Scaffold(
@@ -590,9 +716,15 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text('البيانات الخاصة محجوبة', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const Text(
+            'البيانات الخاصة محجوبة',
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
           const SizedBox(height: 12),
-          FilledButton(onPressed: _revalidateSession, child: const Text('إعادة التحقق')),
+          FilledButton(
+            onPressed: _revalidateSession,
+            child: const Text('إعادة التحقق'),
+          ),
           TextButton(onPressed: _logout, child: const Text('تسجيل الخروج')),
         ],
       ),
@@ -601,20 +733,59 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
 
   Widget _buildMainShell() => Scaffold(
     appBar: AppBar(
-      title: Text('أهلاً ${_session!.displayName}'),
+      backgroundColor: Colors.white,
+      toolbarHeight: 46,
+      elevation: 0,
+      titleSpacing: 11,
+      title: Row(
+        children: [
+          Image.asset(
+            'assets/media/1a21aac70625752c7f8e.png',
+            package: 'maqtoop_ui',
+            width: 58,
+            semanticLabel: 'مقطوب',
+          ),
+          if (_addresses.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            _referenceIcon('683dc0fc176e9b42697d', size: 14),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                _addresses.first.label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
       actions: [
-        IconButton(onPressed: _busy ? null : _refreshAll, icon: const Icon(Icons.refresh)),
+        IconButton(
+          onPressed: _busy ? null : _refreshAll,
+          icon: const Icon(Icons.refresh),
+        ),
         IconButton(onPressed: _logout, icon: const Icon(Icons.logout)),
       ],
     ),
     body: Column(
       children: [
+        if (_pendingCheckout != null)
+          TextButton(
+            onPressed: _busy ? null : _resumeCheckout,
+            child: const Text('متابعة الطلب الحالي'),
+          ),
         if (_statusMessage != null)
           Container(
             width: double.infinity,
             color: const Color(0xfffff2f4),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Text(_statusMessage!, style: const TextStyle(color: Color(0xff9b0c22))),
+            child: Text(
+              _statusMessage!,
+              style: const TextStyle(color: Color(0xff9b0c22)),
+            ),
           ),
         Expanded(
           child: IndexedStack(
@@ -629,12 +800,23 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
       ],
     ),
     bottomNavigationBar: NavigationBar(
+      height: 51,
+      indicatorColor: Colors.transparent,
       selectedIndex: _tabIndex,
       onDestinationSelected: (i) => setState(() => _tabIndex = i),
-      destinations: const [
-        NavigationDestination(icon: Icon(Icons.storefront), label: 'المتجر والمطاعم'),
-        NavigationDestination(icon: Icon(Icons.receipt_long), label: 'طلباتي والضمان'),
-        NavigationDestination(icon: Icon(Icons.location_on), label: 'العناوين والهدايا'),
+      destinations: [
+        NavigationDestination(
+          icon: _referenceIcon('b755ec3cdca5c30d68c4', size: 20),
+          label: 'المتجر والمطاعم',
+        ),
+        NavigationDestination(
+          icon: _referenceIcon('67a8f7f049c22bac5113', size: 20),
+          label: 'طلباتي والضمان',
+        ),
+        NavigationDestination(
+          icon: _referenceIcon('770fc01561df5730adfd', size: 20),
+          label: 'العناوين والهدايا',
+        ),
       ],
     ),
   );
@@ -648,54 +830,143 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ),
       );
     }
-    return ListView.builder(
-      padding: const EdgeInsets.all(12),
-      itemCount: _catalog.length,
-      itemBuilder: (_, i) {
-        final item = _catalog[i];
-        final bytes = item.mediaIds.isNotEmpty ? _imageCache[item.mediaIds.first] : null;
-        final price = item.warrantyOptions.isNotEmpty
-            ? '${item.warrantyOptions.first.saleAmount} ر.ي'
-            : 'حسب الاتفاق';
-        return Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          child: Padding(
-            padding: const EdgeInsets.all(14),
+    final query = _catalogQuery.trim().toLowerCase();
+    final visible = _catalog.where((item) {
+      return '${item.title} ${item.brand} ${item.model}'.toLowerCase().contains(
+        query,
+      );
+    }).toList();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns =
+            constraints.maxWidth >= 300 &&
+                MediaQuery.textScalerOf(context).scale(11) <= 16
+            ? 2
+            : 1;
+        return ListView.builder(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.all(11),
+          itemCount: (visible.length / columns).ceil() + 1,
+          itemBuilder: (_, i) {
+            if (i == 0) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      key: const ValueKey('catalog-search'),
+                      controller: _searchController,
+                      style: _referenceBody,
+                      onChanged: (value) =>
+                          setState(() => _catalogQuery = value),
+                      decoration: _referenceField(
+                        hint: 'ابحث في متجر مقطوب',
+                        icon: Center(
+                          widthFactor: 1,
+                          heightFactor: 1,
+                          child: _referenceIcon(
+                            '7520f9d4d599b82d4e09',
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+                    Text(
+                      visible.isEmpty ? 'لا توجد نتائج' : 'المنتجات',
+                      style: _referenceHeading,
+                    ),
+                  ],
+                ),
+              );
+            }
+            final start = (i - 1) * columns;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var offset = 0; offset < columns; offset++) ...[
+                    if (offset > 0) const SizedBox(width: 7),
+                    Expanded(
+                      child: start + offset < visible.length
+                          ? _buildProductCard(visible[start + offset])
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildProductCard(CatalogItem item) {
+    final bytes = item.mediaIds.isNotEmpty
+        ? _imageCache[item.mediaIds.first]
+        : null;
+    final price = item.warrantyOptions.isNotEmpty
+        ? '${item.warrantyOptions.first.saleAmount} ر.ي'
+        : 'يظهر في عرض السعر';
+    return _referencePanel(
+      radius: 12,
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(11)),
+            child: ColoredBox(
+              color: const Color(0xfff0ebe5),
+              child: SizedBox(
+                height: 74,
+                child: bytes != null
+                    ? Image.memory(bytes, fit: BoxFit.cover)
+                    : const Icon(
+                        Icons.image_outlined,
+                        color: _referenceMuted,
+                        size: 20,
+                      ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (bytes != null)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.memory(bytes, height: 150, fit: BoxFit.cover),
-                  ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        item.title,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    if (item.isRestaurant)
-                      const Chip(label: Text('مطعم مؤهل COD')),
-                  ],
+                Text(
+                  item.title,
+                  style: _referenceHeading,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                Text('${item.brand} · ${item.model} · المتاح: ${item.availableStock}'),
-                const SizedBox(height: 6),
-                Text('السعر: $price', style: const TextStyle(color: _accentRed, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: _accentRed),
-                  onPressed: item.availableStock > 0 && !_busy ? () => _openBuySheet(item) : null,
-                  child: Text(item.availableStock > 0 ? 'اختيار والطلب' : 'نفدت الكمية'),
+                Text(
+                  price,
+                  style: const TextStyle(
+                    color: _accentRed,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  'المتاح: ${item.availableStock}',
+                  style: _referenceCaption,
+                ),
+                _referencePrimary(
+                  item.availableStock > 0 ? 'اختيار والطلب' : 'نفدت الكمية',
+                  item.availableStock > 0 && !_busy
+                      ? () => _openBuySheet(item)
+                      : null,
                 ),
               ],
             ),
           ),
-        );
-      },
+        ],
+      ),
     );
   }
 
@@ -715,15 +986,29 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('طلب #${o.orderId} · ${o.skuName}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                Text('المبلغ: ${o.amount} ر.ي · ${o.paymentMethod == 'cod' ? 'عند الاستلام' : 'مدفوع'}'),
-                Text('الحالة: ${o.delivered ? 'تم التسليم' : o.pickedUp ? 'في الطريق مع المندوب' : 'قيد التجهيز'}'),
+                Text(
+                  'طلب #${o.orderId} · ${o.skuName}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  'المبلغ: ${o.amount} ر.ي · ${o.paymentMethod == 'cod' ? 'عند الاستلام' : 'مدفوع'}',
+                ),
+                Text(
+                  'الحالة: ${o.delivered
+                      ? 'تم التسليم'
+                      : o.pickedUp
+                      ? 'في الطريق مع المندوب'
+                      : 'قيد التجهيز'}',
+                ),
                 if (o.deliveryCode != null && !o.delivered)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
                       'رمز تأكيد الاستلام للمندوب: ${o.deliveryCode}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: _accentRed),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: _accentRed,
+                      ),
                     ),
                   ),
                 for (final wc in o.warrantyCards)
@@ -738,9 +1023,13 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('بطاقة الضمان: ${wc.serialNumber} (${wc.status == 'active' ? 'سارية' : 'صادرة'})',
-                            style: const TextStyle(fontWeight: FontWeight.w600)),
-                        Text('الضامن: ${wc.guarantorName} · المدة: ${wc.duration} ${wc.unit}'),
+                        Text(
+                          'بطاقة الضمان: ${wc.serialNumber} (${wc.status == 'active' ? 'سارية' : 'صادرة'})',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          'الضامن: ${wc.guarantorName} · المدة: ${wc.duration} ${wc.unit}',
+                        ),
                         Text('التغطية: ${wc.coverage}'),
                       ],
                     ),
@@ -770,8 +1059,14 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
       Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          const Text('عناوين التوصيل (صنعاء)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          FilledButton.tonal(onPressed: _addAddressDialog, child: const Text('عنوان جديد')),
+          const Text(
+            'عناوين التوصيل (صنعاء)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          FilledButton.tonal(
+            onPressed: _addAddressDialog,
+            child: const Text('عنوان جديد'),
+          ),
         ],
       ),
       const SizedBox(height: 8),
@@ -779,10 +1074,15 @@ class _CustomerLiveAppState extends State<CustomerLiveApp>
         ListTile(
           leading: const Icon(Icons.place),
           title: Text(a.label),
-          subtitle: Text('${a.city} · المسافة: ${a.roadDistanceKm ?? 'غير محددة'} كم'),
+          subtitle: Text(
+            '${a.city} · المسافة: ${a.roadDistanceKm ?? 'غير محددة'} كم',
+          ),
         ),
       const Divider(height: 24),
-      const Text('بطاقات الهدايا', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      const Text(
+        'بطاقات الهدايا',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+      ),
       for (final gc in _giftCards)
         ListTile(
           leading: const Icon(Icons.card_giftcard),

@@ -296,7 +296,7 @@ class CustomerApi {
   }
 
   Future<void> verifyMe(String token) async {
-    final json = await _request('GET', '/v1/accounts/me', token: token);
+    final json = await _request('GET', '/v1/auth/me', token: token);
     if (json['role'] != 'customer') {
       throw const CustomerApiException(
         status: 403,

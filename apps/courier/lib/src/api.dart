@@ -140,7 +140,7 @@ class CourierApi {
   }
 
   Future<void> verifyMe(String token) async {
-    final json = await _request('GET', '/v1/accounts/me', token: token);
+    final json = await _request('GET', '/v1/auth/me', token: token);
     if (json['role'] != 'courier') {
       throw const CourierApiException(
         status: 403,
