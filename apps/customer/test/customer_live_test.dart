@@ -31,7 +31,7 @@ void main() {
     await tester.pumpWidget(
       const CustomerLiveApp(initialUrl: 'https://demo.maqtoop.example'),
     );
-    expect(find.text('مقطوب | بوابة العميل'), findsOneWidget);
+    expect(find.text('الدخول'), findsOneWidget);
     expect(find.text('تسجيل الدخول'), findsOneWidget);
     expect(find.byTooltip('إعداد عنوان الخادم'), findsOneWidget);
     await tester.tap(find.byTooltip('إعداد عنوان الخادم'));

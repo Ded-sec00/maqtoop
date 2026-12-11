@@ -64,3 +64,61 @@ jobs:
         working-directory: apps/courier
       - run: flutter test --no-pub
         working-directory: apps/courier
+
+  mobile-android:
+    name: Android emulator (${{ matrix.role }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: customer
+            title: الدخول
+          - role: courier
+            title: دخول المندوب
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: flutter/flutter
+          ref: ae9b586f34a8443573f82ef57c3bf914a908cbf7
+          path: .ci-flutter
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build Android debug APK
+        working-directory: apps/${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          export PATH="$GITHUB_WORKSPACE/.ci-flutter/bin:$JAVA_HOME_21_X64/bin:$PATH"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          flutter config --jdk-dir "$JAVA_HOME"
+          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          flutter pub get --enforce-lockfile
+          flutter build apk --debug --no-pub --target-platform android-x64
+      - name: Launch APK and open the connection dialog on Android
+        env:
+          ROLE: ${{ matrix.role }}
+          SCREEN_TITLE: ${{ matrix.title }}
+        run: |
+          set -euo pipefail
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install emulator "$image"
+          printf 'no\n' | avdmanager create avd --name maqtoop-ci --package "$image"
+          "$ANDROID_HOME/emulator/emulator" -avd maqtoop-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/maqtoop-emulator.log" 2>&1 &
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 180 adb wait-for-device
+          for ((seconds=0; seconds<240; seconds+=2)); do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] && break
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb install "apps/$ROLE/build/app/outputs/flutter-apk/app-debug.apk"
+          adb shell am start -W -n "com.maqtoop.maqtoop_$ROLE/.MainActivity"
+          python scripts/design/verify_android_entry.py "$SCREEN_TITLE"

@@ -31,8 +31,8 @@ void main() {
       await tester.pumpWidget(
         const CourierLiveApp(initialUrl: 'https://demo.maqtoop.example'),
       );
-      expect(find.text('مقطوب | تطبيق المندوب'), findsOneWidget);
-      expect(find.text('دخول الوردية'), findsOneWidget);
+      expect(find.text('دخول المندوب'), findsOneWidget);
+      expect(find.text('تسجيل الدخول'), findsOneWidget);
       expect(find.byTooltip('إعداد عنوان الخادم'), findsOneWidget);
       await tester.tap(find.byTooltip('إعداد عنوان الخادم'));
       await tester.pumpAndSettle();

@@ -44,6 +44,7 @@ class MaqtoopMobileSignIn extends StatelessWidget {
     required this.busy,
     required this.onSubmit,
     required this.onConfigureServer,
+    this.showLogo = true,
     this.status,
   });
 
@@ -57,6 +58,7 @@ class MaqtoopMobileSignIn extends StatelessWidget {
   final bool busy;
   final VoidCallback onSubmit;
   final VoidCallback onConfigureServer;
+  final bool showLogo;
   final String? status;
 
   @override
@@ -64,12 +66,17 @@ class MaqtoopMobileSignIn extends StatelessWidget {
     appBar: AppBar(
       centerTitle: true,
       backgroundColor: Colors.white,
-      title: Text(title),
+      surfaceTintColor: Colors.transparent,
+      toolbarHeight: 46,
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+      ),
       actions: [
         IconButton(
           tooltip: 'إعداد عنوان الخادم',
           onPressed: busy ? null : onConfigureServer,
-          icon: const Icon(Icons.settings_outlined),
+          icon: const _SignInIcon('b771326021fb6333fe8c.png', size: 16),
         ),
       ],
     ),
@@ -78,7 +85,7 @@ class MaqtoopMobileSignIn extends StatelessWidget {
         children: [
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
+              padding: EdgeInsets.fromLTRB(11, showLogo ? 28 : 11, 11, 12),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
@@ -86,15 +93,16 @@ class MaqtoopMobileSignIn extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const SizedBox(height: 12),
-                        Image.asset(
-                          'assets/media/1a21aac70625752c7f8e.png',
-                          package: 'maqtoop_ui',
-                          height: 56,
-                        ),
-                        const SizedBox(height: 24),
+                        if (showLogo) ...[
+                          Image.asset(
+                            'assets/media/1a21aac70625752c7f8e.png',
+                            package: 'maqtoop_ui',
+                            height: 54.58,
+                          ),
+                          const SizedBox(height: 24),
+                        ],
                         Container(
-                          padding: const EdgeInsets.all(12),
+                          padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
                           decoration: BoxDecoration(
                             color: Colors.white,
                             border: Border.all(color: const Color(0xffe7e8ec)),
@@ -106,7 +114,7 @@ class MaqtoopMobileSignIn extends StatelessWidget {
                               Text(
                                 heading,
                                 style: const TextStyle(
-                                  fontSize: 16,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.bold,
                                 ),
                               ),
@@ -115,21 +123,30 @@ class MaqtoopMobileSignIn extends StatelessWidget {
                                 description,
                                 style: const TextStyle(
                                   color: Color(0xff626775),
+                                  fontSize: 10,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 4),
+                        _fieldLabel(accountLabel),
                         TextField(
                           controller: account,
                           enabled: !busy,
                           autofillHints: const [AutofillHints.username],
                           textDirection: TextDirection.ltr,
                           textInputAction: TextInputAction.next,
-                          decoration: _field(accountLabel),
+                          style: const TextStyle(fontSize: 11),
+                          decoration: _field(
+                            accountLabel,
+                            showLogo
+                                ? '7e7fbd62e836b5577a96.png'
+                                : 'c2fba95f479cb092b420.png',
+                          ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 4),
+                        _fieldLabel('كلمة المرور'),
                         TextField(
                           controller: password,
                           enabled: !busy,
@@ -139,7 +156,11 @@ class MaqtoopMobileSignIn extends StatelessWidget {
                           onSubmitted: (_) {
                             if (!busy) onSubmit();
                           },
-                          decoration: _field('كلمة المرور'),
+                          style: const TextStyle(fontSize: 11),
+                          decoration: _field(
+                            'كلمة المرور',
+                            '72e5d2858739d65a5e67.png',
+                          ),
                         ),
                         if (status case final message?) ...[
                           const SizedBox(height: 10),
@@ -161,7 +182,7 @@ class MaqtoopMobileSignIn extends StatelessWidget {
           Container(
             width: double.infinity,
             color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
             child: Center(
               heightFactor: 1,
               child: ConstrainedBox(
@@ -169,6 +190,14 @@ class MaqtoopMobileSignIn extends StatelessWidget {
                 child: SizedBox(
                   width: double.infinity,
                   child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(31),
+                      visualDensity: VisualDensity.compact,
+                      textStyle: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     onPressed: busy ? null : onSubmit,
                     child: Text(busy ? 'جارٍ تسجيل الدخول…' : submitLabel),
                   ),
@@ -181,15 +210,48 @@ class MaqtoopMobileSignIn extends StatelessWidget {
     ),
   );
 
-  InputDecoration _field(String label) => InputDecoration(
-    labelText: label,
+  Widget _fieldLabel(String label) => Padding(
+    padding: const EdgeInsets.only(bottom: 2),
+    child: ExcludeSemantics(
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: Color(0xff626775),
+        ),
+      ),
+    ),
+  );
+
+  InputDecoration _field(String label, String asset) => InputDecoration(
+    label: Semantics(label: label, child: const SizedBox.shrink()),
     isDense: true,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+    suffixIcon: Center(widthFactor: 1, child: _SignInIcon(asset)),
+    suffixIconConstraints: const BoxConstraints(minWidth: 32, minHeight: 30),
     filled: true,
     fillColor: Colors.white,
     enabledBorder: OutlineInputBorder(
       borderSide: const BorderSide(color: Color(0xffdedfe6)),
-      borderRadius: BorderRadius.circular(9),
+      borderRadius: BorderRadius.circular(8),
     ),
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
+    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+  );
+}
+
+class _SignInIcon extends StatelessWidget {
+  const _SignInIcon(this.asset, {this.size = 14});
+
+  final String asset;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    'assets/media/$asset',
+    package: 'maqtoop_ui',
+    width: size,
+    height: size,
+    color: const Color(0xff171a20),
   );
 }
