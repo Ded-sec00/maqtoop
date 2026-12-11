@@ -129,7 +129,11 @@ jobs:
           sudo chmod g+rw /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
           sdkmanager --install emulator "$image"
-          printf 'no\n' | avdmanager create avd --name maqtoop-ci --package "$image"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/maqtoop-android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | avdmanager create avd --force --name maqtoop-ci --package "$image" --path "$ANDROID_AVD_HOME/maqtoop-ci.avd"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx maqtoop-ci
           "$ANDROID_HOME/emulator/emulator" -avd maqtoop-ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/maqtoop-emulator.log" 2>&1 &
           trap 'result=$?; if (( result )); then tail -n 35 "$RUNNER_TEMP/maqtoop-emulator.log"; fi; adb emu kill >/dev/null 2>&1 || true' EXIT
           timeout 180 adb wait-for-device
