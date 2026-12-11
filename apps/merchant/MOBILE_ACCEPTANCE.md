@@ -61,7 +61,7 @@ flutter test --no-pub --concurrency=1
 flutter build apk --debug
 ```
 
-تعرض [خطوات الربط بالمحاكي](README.md#تجربة-محلية-مستقلة-على-postgresql-حقيقي) طريقة استخدام خادم PostgreSQL المعزول وأمر `adb reverse`. ينتج فحص GitHub Actions ملف `maqtoop-merchant-android-debug` عند اجتياز خطوة بناء APK. تحقق المحاكي يحتاج صورة Android وتشغيل الخادم، ويحتاج تحقق iOS جهاز macOS وXcode.
+تعرض [خطوات الربط بالمحاكي](README.md#تجربة-محلية-مستقلة-على-postgresql-حقيقي) طريقة استخدام خادم PostgreSQL المعزول وأمر `adb reverse`. يبني GitHub Actions حزمة Android مرة واحدة لكل دفعة تغييرات مرفوعة. تظهر الحزمة باسم `maqtoop-merchant-android-debug` عند نجاح البناء. تشغّل طلبات المراجعة اختبارات التاجر دون تكرار بناء الحزمة. تحقق المحاكي يحتاج صورة Android وتشغيل الخادم، ويحتاج تحقق iOS جهاز macOS وXcode.
 
 نجح تحليل Flutter محليًا. اكتمل 65 اختبارًا دون تخطٍ باستخدام PostgreSQL المعزول، ونجحت جولة اختبار المكونات الثلاثة عند التقاط الشاشات الـ27.
 
