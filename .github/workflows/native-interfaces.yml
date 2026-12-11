@@ -110,7 +110,10 @@ jobs:
           cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/android-central.gradle" <<'GRADLE'
           def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
           gradle.beforeSettings { settings ->
-              settings.pluginManagement.repositories.maven { url = uri(mirror) }
+              settings.pluginManagement.repositories {
+                  maven { url = uri(mirror) }
+                  gradlePluginPortal()
+              }
               settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
           }
           GRADLE
