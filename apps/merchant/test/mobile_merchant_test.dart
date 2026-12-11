@@ -119,6 +119,26 @@ void main() {
 
   Future<void> capture(WidgetTester tester, String id) async {
     if (captureDirectory == null || captureDirectory.isEmpty) return;
+    await tester.runAsync(() async {
+      final context = captureBoundary.currentContext!;
+      await precacheImage(
+        const AssetImage('assets/merchant-logo.png'),
+        context,
+      );
+      for (final asset in [
+        'b755ec3cdca5c30d68c4',
+        'ae58a5f7b2767a6a8794',
+        '1210565da52dfdce8374',
+        '27d5a4376ef00d594fdd',
+        'bfc2250336bd138c684d',
+      ]) {
+        await precacheImage(
+          AssetImage('assets/media/$asset.png', package: 'maqtoop_ui'),
+          context,
+        );
+      }
+    });
+    await tester.pumpAndSettle();
     final boundary =
         captureBoundary.currentContext!.findRenderObject()!
             as RenderRepaintBoundary;
@@ -166,28 +186,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    if (captureDirectory != null && captureDirectory.isNotEmpty) {
-      await tester.runAsync(() async {
-        final context = captureBoundary.currentContext!;
-        await precacheImage(
-          const AssetImage('assets/merchant-logo.png'),
-          context,
-        );
-        for (final asset in [
-          'b755ec3cdca5c30d68c4',
-          'ae58a5f7b2767a6a8794',
-          '1210565da52dfdce8374',
-          '27d5a4376ef00d594fdd',
-          'bfc2250336bd138c684d',
-        ]) {
-          await precacheImage(
-            AssetImage('assets/media/$asset.png', package: 'maqtoop_ui'),
-            context,
-          );
-        }
-      });
-      await tester.pumpAndSettle();
-    }
   }
 
   Future<void> signIn(WidgetTester tester) async {
