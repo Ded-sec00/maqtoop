@@ -95,8 +95,29 @@ jobs:
           set -euo pipefail
           export PATH="$GITHUB_WORKSPACE/.ci-flutter/bin:$JAVA_HOME_21_X64/bin:$PATH"
           export JAVA_HOME="$JAVA_HOME_21_X64"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdkmanager" ]]; then
+            sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -type f -name sdkmanager -print -quit)"
+          fi
+          test -x "$sdkmanager"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          dirname "$sdkmanager" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           flutter config --jdk-dir "$JAVA_HOME"
-          sdkmanager --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/android-central.gradle" <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories.maven { url = uri(mirror) }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(mirror) }
+          }
+          gradle.beforeProject { project ->
+              project.buildscript.repositories.maven { url = uri(mirror) }
+              project.repositories.maven { url = uri(mirror) }
+          }
+          GRADLE
           flutter pub get --enforce-lockfile
           flutter build apk --debug --no-pub --target-platform android-x64
       - name: Launch APK and open the connection dialog on Android

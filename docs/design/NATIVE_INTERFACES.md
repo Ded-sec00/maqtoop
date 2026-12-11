@@ -80,6 +80,7 @@ python scripts/design/extract_admin_controls.py --role merchant --source '<مس�
 python scripts/design/extract_reference_brand.py --source '<مسار ملف المالك الخاص>'
 python scripts/design/wire_phone_cards.py --source '<مسار ملف المالك الخاص>'
 python scripts/design/wire_desktop_cards.py --source '<مسار ملف المالك الخاص>'
+python scripts/design/restore_mobile_overlay_assets.py
 python scripts/design/test_manifest.py
 ```
 
