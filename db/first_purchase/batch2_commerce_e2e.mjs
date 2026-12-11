@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
@@ -481,7 +481,7 @@ async function main() {
       token: cust1Token, key: 'k-gc1', body: { amountYer: '15000' }
     })).status, 201);
     assert.equal((await callJson(base, 'POST', '/v1/messages', {
-      token: admin, key: 'k-msg1', body: { channel: 'ops', body: 'متابعة التوصيل في جولة التحرير' }
+      token: admin, key: 'k-msg1', body: { channel: 'courier', body: 'تنبيه تجريبي للمناديب' }
     })).status, 201);
 
     // 10. Double-entry journal balance invariant across all postings
@@ -502,6 +502,40 @@ async function main() {
     const ordAdminAfter = await callJson(baseAfter, 'GET', '/v1/admin/orders', { token: adminAfter });
     assert.equal(ordAdminAfter.status, 200);
     assert.equal(ordAdminAfter.body.items.length, 2);
+
+    if (process.argv.includes('--mobile-sandbox')) {
+      const customer = { loginName: 'cust1.b2', password: 'Cust1B2_Strong_2026!' };
+      const courier = { loginName: 'cour1.b2', password: 'Cour1B2_Strong_2026!' };
+      const token = (await login(baseAfter, customer.loginName, customer.password)).accessToken;
+      const write = async (route, actorToken, body, expectedStatus) => {
+        const response = await callJson(baseAfter, 'POST', route, {
+          token: actorToken, key: randomUUID(), body,
+        });
+        assert.equal(response.status, expectedStatus, route);
+        return response.body;
+      };
+      const { quoteId } = await write('/v1/quotes', token, {
+        skuId: skuRest, quantity: 1, deliveryAddressId: addrMid, paymentMethod: 'cod',
+      }, 201);
+      await write(`/v1/quotes/${quoteId}/checkout`, token, {}, 200);
+      await write(`/v1/checkouts/${quoteId}/confirm-cod`, token, {}, 200);
+      const { pickupCode, deliveryCode } = await write(
+        `/v1/admin/orders/${quoteId}/assign-courier`,
+        adminAfter, { courierLogin: courier.loginName }, 200,
+      );
+      const runtimePath = path.join(tempDir, 'mobile-runtime.json');
+      await writeFile(runtimePath, JSON.stringify({
+        apiUrl: baseAfter, customer, courier, orderId: quoteId, pickupCode, deliveryCode,
+      }, null, 2), { flag: 'wx', mode: 0o600 });
+      const stop = new Promise(resolve => {
+        process.once('SIGINT', resolve);
+        process.once('SIGTERM', resolve);
+        process.stdin.once('data', resolve);
+      });
+      console.log(`MOBILE_READY ${runtimePath}`);
+      await stop;
+      process.stdin.pause();
+    }
 
     console.log(JSON.stringify({
       ok: true,
