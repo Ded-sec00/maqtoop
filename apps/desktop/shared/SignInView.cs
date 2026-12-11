@@ -9,7 +9,7 @@ internal partial class SignInView : UserControl
 {
     bool passwordVisible;
 
-    public SignInView(string role, ImageSource eye, Func<string, string, Task<string?>> authenticate, Func<Task> configure)
+    public SignInView(string role, ImageSource eye, Func<string, string, Task<string?>> authenticate, Func<Task>? configure)
     {
         InitializeComponent();
         var admin = role == "admin";
@@ -41,7 +41,8 @@ internal partial class SignInView : UserControl
         {
             if (passwordVisible) RevealedPassword.Text = Password.Password;
         };
-        Connection.Click += async (_, _) =>
+        if (configure == null) Connection.Visibility = ConnectionDivider.Visibility = Visibility.Collapsed;
+        else Connection.Click += async (_, _) =>
         {
             ClearPassword();
             await configure();

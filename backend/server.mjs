@@ -195,6 +195,12 @@ export function createApi(config) {
         }
         return;
       }
+      if (config.localDesktopDemo && (request.method === 'POST' || request.method === 'PATCH')) {
+        const localWrite = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog)(?:\/|$)|merchant\/catalog\/)/.test(url.pathname);
+        if (!localWrite || url.pathname.endsWith('/publish')) {
+          throw new HttpError(403, 'DEMO_OPERATION_DISABLED', 'هذا الإجراء خارج نطاق تجربة الإدارة والتاجر');
+        }
+      }
       const authResult = await handleAuth(request,response,{requestId,readBody});
       if (authResult) {
         operation = authResult.operation;

@@ -9,12 +9,14 @@ public partial class App : Application
         if (InterfaceWindow.TryRunCommandLine(e.Args, "merchant", this)) return;
         try
         {
+            if (e.Args is [LocalDemoRuntime.StartupFlag]) { LocalDemoSetupWindow.Open("merchant", this); return; }
             if (e.Args.Contains("--legacy")) { new MainWindow().Show(); return; }
             InterfaceWindow.OpenSignIn("merchant").Show();
         }
         catch (Exception)
         {
-            MessageBox.Show("تعذر فتح التطبيق. تحقق من عنوان الخادم MAQTOOP_API_URL.", "مقطوب");
+            MessageBox.Show(e.Args is [LocalDemoRuntime.StartupFlag] ? "تعذر فتح النسخة التجريبية من مقطوب."
+                : "تعذر فتح التطبيق. تحقق من عنوان الخادم MAQTOOP_API_URL.", "مقطوب");
             Shutdown(1);
         }
     }

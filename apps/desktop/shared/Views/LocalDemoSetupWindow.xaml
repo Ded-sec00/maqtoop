@@ -1,0 +1,42 @@
+<Window x:Class="Maqtoop.Desktop.LocalDemoSetupWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="مقطوب | التشغيل المحلي" FlowDirection="RightToLeft" Background="#F6F6F8"
+        Foreground="#171A20" FontSize="15" UseLayoutRounding="True" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" SizeToContent="Height" Width="460">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Border Background="White" BorderBrush="#E4E6EB" BorderThickness="1"
+                CornerRadius="18" Margin="20" Padding="24">
+            <StackPanel>
+                <Image Width="104" Height="44" Margin="0,0,0,16" HorizontalAlignment="Left"
+                       Source="/Maqtoop.Desktop.UI;component/Assets/Logo.png" FlowDirection="LeftToRight"
+                       AutomationProperties.Name="مقطوب"/>
+                <TextBlock x:Name="Heading" Text="جارٍ تشغيل النسخة التجريبية" FontSize="22" FontWeight="Bold"/>
+                <TextBlock x:Name="Description" Text="جارٍ تجهيز قاعدة البيانات المحلية. قد يستغرق التشغيل الأول قليلًا من الوقت."
+                           Foreground="#5B6069" Margin="0,6,0,16" TextWrapping="Wrap"/>
+                <ProgressBar x:Name="StartupProgress" Height="4" IsIndeterminate="True" Foreground="#E60022"
+                             Margin="0,0,0,14" AutomationProperties.Name="تشغيل النسخة التجريبية"/>
+                <StackPanel x:Name="Form" Visibility="Collapsed">
+                    <TextBlock Text="اسم حساب المدير" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <TextBox x:Name="Account" AutomationProperties.Name="اسم حساب المدير" FlowDirection="LeftToRight"
+                             Margin="0,0,0,3"/>
+                    <TextBlock Text="من 3 إلى 80 محرفًا. ابدأ بحرف إنجليزي أو رقم."
+                               FontSize="13" Foreground="#5B6069" Margin="0,0,0,12"/>
+                    <TextBlock Text="كلمة المرور" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <PasswordBox x:Name="Password" AutomationProperties.Name="كلمة المرور" PasswordChar="●"
+                                 MaxLength="256" FlowDirection="LeftToRight" Margin="0,0,0,3"/>
+                    <TextBlock Text="من 12 إلى 128 محرفًا." FontSize="13" Foreground="#5B6069" Margin="0,0,0,12"/>
+                    <TextBlock Text="تأكيد كلمة المرور" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                    <PasswordBox x:Name="Confirmation" AutomationProperties.Name="تأكيد كلمة المرور" PasswordChar="●"
+                                 MaxLength="256" FlowDirection="LeftToRight" Margin="0,0,0,12"/>
+                    <TextBlock x:Name="Message" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                               Foreground="#AB142A" Margin="0,0,0,8" Visibility="Collapsed"/>
+                    <Button x:Name="Submit" Content="إنشاء حساب المدير" Background="#E60022" Foreground="White"
+                            FontWeight="Bold" IsDefault="True" Margin="0,0,0,4"/>
+                </StackPanel>
+                <Button x:Name="CloseButton" Content="إغلاق" IsCancel="True" Background="White" Foreground="#AB142A"
+                        Margin="0"/>
+            </StackPanel>
+        </Border>
+    </ScrollViewer>
+</Window>

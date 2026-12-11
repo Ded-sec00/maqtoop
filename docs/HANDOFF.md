@@ -6,6 +6,12 @@
 
 ## ابدأ هنا
 
+### دفعة تطبيقات الهاتف
+
+اتُّفق في 11 ديسمبر 2026 على تطوير تطبيق العميل `apps/customer` لـAndroid وiOS وتطبيق الموصل `apps/courier` لـAndroid هنا، وتطوير تطبيق التاجر `apps/merchant` لـAndroid وiOS مع علي ناجي. التطبيقات الثلاثة Flutter وDart، ويبدأ كل مسار من الكود الموجود. يبدأ علي من فرع تسليم الهاتف المؤقت `codex/local-desktop-demo` عند الاعتماد على محتواه، أو من `main` بعد وصول الأساس إليه. [أوامر أداة علي ناجي](agents/علي%20ناجي%20-%20أوامر%20بناء%20تطبيق%20التاجر%20Flutter.txt) و[مرجع الشاشات](design/NATIVE_INTERFACES.md).
+
+تطبيقَا Windows للإدارة والتاجر WPF. [نتائج مراجعة النسخة المثبتة](verification/INSTALLED_WINDOWS_UI_2026-12-11.md).
+
 | أين تشتغل؟ | نقطة الدخول |
 |---|---|
 | Windows للتاجر والإدارة | [مشروع WPF و.NET 10](../apps/desktop/README.md). افتح المجلد الجذري في VS Code أو الحل في Visual Studio. |

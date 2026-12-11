@@ -101,7 +101,7 @@
                     <Button x:Name="Submit" Style="{StaticResource LoginAction}" AutomationProperties.Name="دخول"
                             Content="تسجيل الدخول" FontWeight="Bold" FontSize="16" Background="#E60022"
                             Foreground="White" MinHeight="44" IsDefault="True"/>
-                    <Border Height="1" Background="#E4E6EB" Margin="0,14,0,3"/>
+                    <Border x:Name="ConnectionDivider" Height="1" Background="#E4E6EB" Margin="0,14,0,3"/>
                     <Button x:Name="Connection" Content="إعداد الاتصال بالخادم" Style="{StaticResource LoginAction}"
                             Foreground="#AB142A" Background="White" MinHeight="36"/>
                 </StackPanel>

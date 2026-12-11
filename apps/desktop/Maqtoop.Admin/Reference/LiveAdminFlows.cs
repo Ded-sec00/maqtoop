@@ -419,7 +419,8 @@ public sealed partial class InterfaceWindow
         var publishBtn = new Button { Content = "تفعيل العرض للعميل (بيئة الديمو)", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
         root.Children.Add(new TextBlock { Text = "اسم الصنف الموحد:" }); root.Children.Add(skuNameBox);
         root.Children.Add(new TextBlock { Text = "نسبة العمولة (0..1):" }); root.Children.Add(rateBox);
-        root.Children.Add(commitBtn); root.Children.Add(publishBtn);
+        root.Children.Add(commitBtn);
+        if (!localDemoMode) root.Children.Add(publishBtn);
 
         // Decision Section
         root.Children.Add(new TextBlock { Text = "ثالثًا: طلب تعديل أو رفض", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4) });

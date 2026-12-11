@@ -23,6 +23,50 @@ internal static class SignInWindowTests
 
     internal static async Task Run()
     {
+        await Program.Test("local-demo-first-admin-confirms-password-before-creation", "native", () =>
+        {
+            var dialogType = typeof(Admin.App).Assembly.GetType("Maqtoop.Desktop.LocalDemoSetupWindow");
+            Program.Step = "setup-window-available";
+            Program.Check(dialogType != null);
+            var requests = 0;
+            string? loginReceived = null, passwordReceived = null;
+            var dialog = (Window)Activator.CreateInstance(dialogType!, new FontFamily("Segoe UI"),
+                (Func<CancellationToken, Task<bool>>)(_ => Task.FromResult(true)),
+                (Func<string, string, Task<string?>>)((login, password) =>
+                {
+                    requests++;
+                    loginReceived = login;
+                    passwordReceived = password;
+                    return Task.FromResult<string?>(null);
+                }))!;
+            Exception? interactionError = null;
+            _ = dialog.Dispatcher.InvokeAsync(() =>
+            {
+                try
+                {
+                    var account = Visible<TextBox>(dialog).Single();
+                    var passwords = Visible<PasswordBox>(dialog).ToArray();
+                    var submit = Visible<Button>(dialog).Single(button => button.IsDefault);
+                    account.Text = " DEMO.OWNER ";
+                    passwords[0].Password = "  demo-only-secret  ";
+                    passwords[1].Password = "different-secret";
+                    Program.Step = "reject-mismatch";
+                    submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Program.Check(requests == 0 && dialog.IsVisible);
+
+                    Program.Step = "confirm-and-clear";
+                    passwords[1].Password = "  demo-only-secret  ";
+                    submit.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Program.Check(requests == 1 && loginReceived == "demo.owner" && passwordReceived == "  demo-only-secret  ");
+                    Program.Check(passwords.All(password => password.Password.Length == 0));
+                }
+                catch (Exception error) { interactionError = error; }
+                finally { if (dialog.IsVisible) dialog.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            var completed = dialog.ShowDialog();
+            if (interactionError != null) throw interactionError;
+            Program.Check(completed == true);
+        });
         foreach (var role in new[] { "admin", "merchant" })
         {
             await Program.Test(role + "-sign-in-layout-and-validation", "native", async () =>
