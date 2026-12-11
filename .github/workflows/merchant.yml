@@ -74,6 +74,19 @@ jobs:
           test -x "$sdkmanager"
           flutter config --jdk-dir "$JAVA_HOME"
           "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358'
+          # Use the Maven Central mirror documented by Google Cloud on this runner.
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/merchant-central.gradle" <<'GRADLE'
+          def centralMirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          gradle.beforeSettings { settings ->
+              settings.pluginManagement.repositories.maven { url = uri(centralMirror) }
+              settings.dependencyResolutionManagement.repositories.maven { url = uri(centralMirror) }
+          }
+          gradle.beforeProject { project ->
+              project.buildscript.repositories.maven { url = uri(centralMirror) }
+              project.repositories.maven { url = uri(centralMirror) }
+          }
+          GRADLE
           flutter build apk --debug --no-pub
           test -s build/app/outputs/flutter-apk/app-debug.apk
       - name: Retain the merchant debug APK
