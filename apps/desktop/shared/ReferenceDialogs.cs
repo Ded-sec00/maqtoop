@@ -33,12 +33,20 @@ public sealed partial class InterfaceWindow
         finally { liveActionPending = false; }
     }
 
-    static void FadeIn(UIElement element, double startingOpacity)
+    static void AnimateDialogEntrance(Border surface)
     {
-        element.BeginAnimation(OpacityProperty, new DoubleAnimation(startingOpacity, 1,
-            TimeSpan.FromMilliseconds(150))
+        var duration = TimeSpan.FromMilliseconds(140);
+        var ease = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+        var offset = new TranslateTransform();
+        surface.RenderTransform = offset;
+        offset.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, duration)
         {
-            EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut },
+            EasingFunction = ease,
+            FillBehavior = FillBehavior.Stop
+        });
+        surface.BeginAnimation(OpacityProperty, new DoubleAnimation(0.82, 1, duration)
+        {
+            EasingFunction = ease,
             FillBehavior = FillBehavior.Stop
         });
     }
@@ -87,7 +95,13 @@ public sealed partial class InterfaceWindow
         };
         DockPanel.SetDock(header, Dock.Top);
         panel.Children.Add(header);
-        panel.Children.Add(content);
+        panel.Children.Add(content is StackPanel ? new ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Focusable = false
+        } : content);
         var surface = new Border
         {
             Background = Brushes.White, BorderBrush = ColorBrush("#e7e8ec"),
@@ -100,7 +114,7 @@ public sealed partial class InterfaceWindow
         bool closing = false;
         dialog.Loaded += (_, _) =>
         {
-            if (SystemParameters.ClientAreaAnimation) FadeIn(surface, 0.5);
+            if (SystemParameters.ClientAreaAnimation) AnimateDialogEntrance(surface);
             if (!content.IsKeyboardFocusWithin) content.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
         };
         dialog.KeyDown += (_, e) =>
@@ -120,7 +134,8 @@ public sealed partial class InterfaceWindow
             e.Cancel = true;
             closing = true;
             surface.IsEnabled = false;
-            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120));
+            surface.BeginAnimation(OpacityProperty, null);
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(90));
             fade.Completed += (_, _) => { if (dialog.IsVisible) dialog.Close(); };
             surface.BeginAnimation(OpacityProperty, fade);
         };

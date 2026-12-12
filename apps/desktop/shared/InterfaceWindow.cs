@@ -19,6 +19,8 @@ public sealed partial class InterfaceWindow : Window
     readonly List<JsonElement> screens;
     readonly Canvas canvas = new() { Background = Brushes.White, FlowDirection = FlowDirection.LeftToRight };
     readonly Grid referenceViewport = new() {ClipToBounds=true,FlowDirection=FlowDirection.LeftToRight};
+    const double SidebarStart = 939;
+    const double ReferenceWidth = 1104;
     readonly Stack<string> history = new();
     readonly Dictionary<string, string> edits = new();
     readonly string assets = System.IO.Path.Combine(AppContext.BaseDirectory, "assets");
@@ -126,14 +128,21 @@ public sealed partial class InterfaceWindow : Window
         }
         if (animate)
         {
-            // The reference's sidebar spans the rightmost 164 units. Keep its controls steady.
-            var contentEdge = canvas.Width - 165;
-            foreach (var child in canvas.Children.OfType<FrameworkElement>())
+            var transition = new Rectangle
             {
-                var left = Canvas.GetLeft(child);
-                if (left >= 0 && left + child.Width <= contentEdge)
-                    FadeIn(child, 0.78);
-            }
+                Width = Math.Min(SidebarStart, canvas.Width),
+                Height = Math.Max(0, canvas.Height - 64),
+                Fill = Brushes.White,
+                IsHitTestVisible = false,
+                Opacity = 0
+            };
+            Canvas.SetTop(transition, 64);
+            canvas.Children.Add(transition);
+            transition.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(
+                0.12, 0, TimeSpan.FromMilliseconds(110))
+            {
+                FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+            });
         }
     }
 
@@ -160,6 +169,47 @@ public sealed partial class InterfaceWindow : Window
         return count;
     }
 
+    void VerifySidebarTail(string output)
+    {
+        var originalWidth = Width;
+        var originalHeight = Height;
+        try
+        {
+            Width = 850;
+            Height = 640;
+            UpdateLayout();
+            var content = (FrameworkElement)Content;
+            var width = (int)content.ActualWidth;
+            var height = (int)content.ActualHeight;
+            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(content);
+            Directory.CreateDirectory(output);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var file = File.Create(System.IO.Path.Combine(output, "sidebar-tall-window.png")))
+                encoder.Save(file);
+
+            var sampleX = (int)(width * 0.92);
+            var start = (int)(width * referenceViewport.Height / referenceViewport.Width) - 3;
+            var sampleHeight = height - start - 2;
+            var pixels = new byte[4 * sampleHeight];
+            bitmap.CopyPixels(new Int32Rect(sampleX, start, 1, sampleHeight), pixels, 4, 0);
+            for (var i = 0; i < pixels.Length; i += 4)
+            {
+                // The Viewbox can composite an edge at a fractional pixel.
+                if (Math.Abs(pixels[i] - 42) > 1 || Math.Abs(pixels[i + 1] - 33) > 1 ||
+                    Math.Abs(pixels[i + 2] - 32) > 1 || pixels[i + 3] != 255)
+                    throw new InvalidOperationException($"Sidebar seam at y={start + i / 4}: #{pixels[i + 2]:X2}{pixels[i + 1]:X2}{pixels[i]:X2}");
+            }
+        }
+        finally
+        {
+            Width = originalWidth;
+            Height = originalHeight;
+            UpdateLayout();
+        }
+    }
+
     public void VerifyInteractions(string output)
     {
         var checks=0;
@@ -172,6 +222,8 @@ public sealed partial class InterfaceWindow : Window
         DependencyObject? hit=canvas.InputHitTest(new Point(Canvas.GetLeft(physicalButton)+physicalButton.Width/2,Canvas.GetTop(physicalButton)+physicalButton.Height/2)) as DependencyObject;
         while(hit!=null && hit!=physicalButton)hit=VisualTreeHelper.GetParent(hit);
         if(hit!=physicalButton)throw new InvalidOperationException("Sidebar button is covered or cannot receive pointer input");checks++;
+        VerifySidebarTail(output);
+        checks++;
         foreach(var screen in screens)
         {
             var id=Text(screen,"id");
