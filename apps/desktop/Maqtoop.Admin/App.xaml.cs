@@ -25,7 +25,8 @@ public partial class App : Application
 public sealed class AdminInterfaceProbe : IDisposable
 {
     readonly InterfaceWindow window;
-    public AdminInterfaceProbe(Uri? apiUri = null) => window = apiUri == null
+    public AdminInterfaceProbe(Uri? apiUri = null, bool localDemo = false) => window = localDemo
+        ? InterfaceWindow.OpenLocalDemoSignIn("admin") : apiUri == null
         ? InterfaceWindow.OpenSignIn("admin") : new InterfaceWindow("admin", apiUri);
     public Window Window => window;
     public string ScreenId => window.LiveScreenId;

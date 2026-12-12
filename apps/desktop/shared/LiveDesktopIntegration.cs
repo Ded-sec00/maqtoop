@@ -120,7 +120,17 @@ public sealed partial class InterfaceWindow
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         Background = ColorBrush("#f6f6f8");
 
-        var root = new DockPanel { FlowDirection = FlowDirection.LeftToRight };
+        // Continue the original surface under the Viewbox when the window is taller than the reference.
+        var workspace = new DockPanel { FlowDirection = FlowDirection.LeftToRight };
+        var edge = SidebarStart / ReferenceWidth;
+        var rail = Color.FromRgb(32, 33, 42);
+        var surface = Color.FromRgb(246, 246, 249);
+        workspace.Background = new LinearGradientBrush(new GradientStopCollection
+        {
+            new(surface, 0), new(surface, edge), new(rail, edge), new(rail, 1)
+        }, 0);
+        workspace.Background.Freeze();
+        canvas.Background = workspace.Background;
         referenceViewport.Children.Add(canvas);
         canvas.RenderTransform = new TranslateTransform(0, -30);
         var view = new Viewbox
@@ -133,12 +143,12 @@ public sealed partial class InterfaceWindow
         liveScrollViewer.Content = view;
         liveScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         liveScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
-        root.Children.Add(liveScrollViewer);
+        workspace.Children.Add(liveScrollViewer);
 
         if (liveMode)
         {
             var host = new Grid { FlowDirection = FlowDirection.LeftToRight };
-            host.Children.Add(root);
+            host.Children.Add(workspace);
             if (SynchronizationContext.Current == null)
                 SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher));
             ConfigureLiveApi(apiUri ?? new Uri("http://127.0.0.1:3000"));
@@ -153,7 +163,7 @@ public sealed partial class InterfaceWindow
         }
         else
         {
-            Content = root;
+            Content = workspace;
         }
 
         PreviewKeyDown += (_, e) =>
@@ -468,7 +478,9 @@ public sealed partial class InterfaceWindow
                 ("التجار المسجلون", liveMerchants.Count.ToString(), $"الحسابات النشطة: {liveAccounts.Count(a => a.Active)}"),
                 ("مسودات بانتظار المراجعة", pending.ToString(), $"إجمالي المسودات: {liveAdminDrafts.Count}"),
                 ("الكتالوج المعتمد", liveSkus.Count.ToString(), $"العروض المسجلة: {liveOffers.Count}"),
-                ("الطلبات النشطة", liveAdminOrders.Count.ToString(), $"المندوبون: {liveAdminCouriers.Count}")
+                ("الطلبات النشطة", liveAdminOrders.Count.ToString(), localDemoMode
+                    ? $"فواتير الكاشير: {liveAdminCashSaleCount}"
+                    : $"المندوبون: {liveAdminCouriers.Count}")
             };
 #else
             var pending = liveMerchantDrafts.Count(d => d.State == "pending_review");
@@ -534,7 +546,8 @@ public sealed partial class InterfaceWindow
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FlowDirection = FlowDirection.RightToLeft,
                 Child = new TextBlock { Text = bannerText, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#151923"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }
             };
-            Canvas.SetLeft(bar, 20);
+            bar.IsHitTestVisible = false;
+            Canvas.SetLeft(bar, 240);
             Canvas.SetTop(bar, 82);
             canvas.Children.Add(bar);
         }
@@ -961,7 +974,9 @@ public sealed partial class InterfaceWindow
     internal void SetLiveScrollOffset(double offset) => liveScrollViewer.ScrollToVerticalOffset(offset);
     internal string? LiveToken => liveGuard?.Current?.Token;
     internal void LiveNavigate(string screenId) => Navigate(screenId, false);
-    internal async Task LiveRefreshForTestAsync()
+    internal Task LiveRefreshForTestAsync() => RefreshLocalWorkspaceAsync();
+
+    async Task RefreshLocalWorkspaceAsync()
     {
 #if ADMIN
         await RefreshAdminLiveAsync();

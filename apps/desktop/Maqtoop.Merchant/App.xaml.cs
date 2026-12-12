@@ -25,7 +25,8 @@ public partial class App : Application
 public sealed class MerchantInterfaceProbe : IDisposable
 {
     readonly InterfaceWindow window;
-    public MerchantInterfaceProbe(Uri? apiUri = null) => window = apiUri == null
+    public MerchantInterfaceProbe(Uri? apiUri = null, bool localDemo = false) => window = localDemo
+        ? InterfaceWindow.OpenLocalDemoSignIn("merchant") : apiUri == null
         ? InterfaceWindow.OpenSignIn("merchant") : new InterfaceWindow("merchant", apiUri);
     public Window Window => window;
     public string ScreenId => window.LiveScreenId;

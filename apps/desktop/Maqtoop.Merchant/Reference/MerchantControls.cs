@@ -114,6 +114,12 @@ public sealed partial class InterfaceWindow
             OpenProduct(row);
             return;
         }
+        if (localDemoMode && current == "M17" && table.All.IndexOf(row) is var saleIndex &&
+            saleIndex >= 0 && saleIndex < liveMerchantPos.Count)
+        {
+            ShowLocalInvoice(liveMerchantPos[saleIndex]);
+            return;
+        }
         var details = string.Join("\n", table.Columns.Zip(row.Cells,(column,value) => column+" · "+value));
         MerchantNotice("تفاصيل السجل",details);
     }

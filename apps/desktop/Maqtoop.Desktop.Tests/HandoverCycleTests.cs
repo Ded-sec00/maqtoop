@@ -192,7 +192,7 @@ internal static class HandoverCycleTests
         Directory.CreateDirectory(captureDir);
 
         using var api = new CatalogApi(apiUri);
-        using var adminProbe = new AdminInterfaceProbe(apiUri);
+        using var adminProbe = new AdminInterfaceProbe(apiUri, cfg.ContainsKey("runtimeDirectory"));
         adminProbe.Window.ShowActivated = false;
         adminProbe.Window.Show();
         adminProbe.Window.UpdateLayout();
@@ -260,7 +260,7 @@ internal static class HandoverCycleTests
             Check(adminProbe.TableRows >= 3);
         });
 
-        using var merchantProbe = new MerchantInterfaceProbe(apiUri);
+        using var merchantProbe = new MerchantInterfaceProbe(apiUri, cfg.ContainsKey("runtimeDirectory"));
         merchantProbe.Window.ShowActivated = false;
         merchantProbe.Window.Show();
         merchantProbe.Window.UpdateLayout();
@@ -337,6 +337,14 @@ internal static class HandoverCycleTests
             Check(merchantProbe.EditingDraft?.Id == draftId && merchantProbe.ImageCount >= 1);
             var m37Banner = Descendants(merchantProbe.Window).OfType<TextBlock>().Any(t => t.Text.Contains(draftId[..8]));
             Check(m37Banner);
+            foreach (var label in new[] { "حفظ مسودة", "إرسال للمراجعة" })
+            {
+                var button = Named<Button>(merchantProbe.Window, label);
+                var center = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), merchantProbe.Window);
+                var hit = merchantProbe.Window.InputHitTest(center) as DependencyObject;
+                while (hit != null && hit != button) hit = VisualTreeHelper.GetParent(hit);
+                Check(hit == button);
+            }
             CaptureDpis(merchantProbe.Window, captureDir, "merchant-m37-draft", 96, 120, 144);
 
             Step = "merchant-scroll-after-refresh";
@@ -450,6 +458,47 @@ internal static class HandoverCycleTests
             var committedAgain = await api.SendDraftAsync(adminProbe.Token!, commitIntent);
             Check(committedAgain.Version == committed.Version && committed.WarrantyCommitments.Count == 1 && !committed.Published);
 
+            if (cfg.ContainsKey("runtimeDirectory"))
+            {
+                await adminProbe.OpenDraftAsync(draftId);
+                await ReviewAction(adminProbe.Window, "تفعيل العرض للعميل (بيئة الديمو)", "تأكيد التفعيل في بيئة الديمو",
+                    "تم تفعيل الصنف في كتالوج الديمو.", _ => { });
+                committed = await api.GetDraftAsync(adminProbe.Token!, "admin", draftId);
+                Check(committed.Published);
+
+                var products = await api.GetJsonAsync(merchantProbe.Token!, ["v1", "merchant", "pos", "products"]);
+                var product = products["items"]!.AsArray().Single()!;
+                Check(product["submissionId"]!.ToString() == draftId && product["available"]!.GetValue<int>() == 5);
+                var sale = WriteIntent.New("POST", ["v1", "merchant", "pos"], new()
+                {
+                    ["branchId"] = branchId, ["submissionId"] = draftId, ["optionIndex"] = 0, ["quantity"] = 1
+                });
+                var responses = await Task.WhenAll(api.SendJsonAsync(merchantProbe.Token!, sale), api.SendJsonAsync(merchantProbe.Token!, sale));
+                Check(responses[0]["id"]!.ToString() == responses[1]["id"]!.ToString());
+                Check(responses[0]["total"]!.ToString() == "59500.50");
+                await merchantProbe.RefreshAsync();
+                merchantProbe.Navigate("M17");
+                merchantProbe.Window.UpdateLayout();
+                Check(merchantProbe.TableRows == 1);
+                // Exercise the merchant's actual WPF cash button and printable receipt.
+                var openCash = merchantProbe.Window.Dispatcher.InvokeAsync(() => Click(merchantProbe.Window, "إتمام البيع النقدي"));
+                var cashDialog = await WaitForDialog(merchantProbe.Window, "إتمام البيع النقدي");
+                Click(cashDialog, "إتمام البيع النقدي");
+                var invoiceDialog = await WaitForDialog(merchantProbe.Window, "فاتورة البيع");
+                Check(Descendants(invoiceDialog).OfType<TextBlock>().Any(t => t.Text.Contains("59500.50")));
+                Check(Descendants(invoiceDialog).OfType<Button>().Any(b => b.Content as string == "طباعة الفاتورة"));
+                CaptureDpis(invoiceDialog, captureDir, "merchant-cash-invoice", 96);
+                invoiceDialog.Close();
+                await openCash.Task;
+                await adminProbe.RefreshAsync();
+                adminProbe.Navigate("A02");
+                adminProbe.Window.UpdateLayout();
+                Check(Descendants(adminProbe.Window).OfType<TextBlock>().Any(t => t.Text == "فواتير الكاشير: 2"));
+                var offers = await api.GetJsonAsync(adminProbe.Token!, ["v1", "admin", "catalog", "offers"]);
+                var soldOffer = offers["items"]!.AsArray().Single(n => n!["offerId"]!.ToString() == offerId)!;
+                Check(soldOffer["onHand"]!.GetValue<int>() == 3);
+            }
+
             await adminProbe.OpenDraftAsync(draftId);
             adminProbe.Navigate("A08");
             adminProbe.Window.UpdateLayout();
@@ -491,7 +540,7 @@ internal static class HandoverCycleTests
         var expectedTitle = S(state, "expectedTitle");
 
         using var api = new CatalogApi(apiUri);
-        using var adminProbe = new AdminInterfaceProbe(apiUri);
+        using var adminProbe = new AdminInterfaceProbe(apiUri, cfg.ContainsKey("runtimeDirectory"));
         adminProbe.Window.ShowActivated = false;
         adminProbe.Window.Show();
         adminProbe.Window.UpdateLayout();
@@ -506,13 +555,20 @@ internal static class HandoverCycleTests
             AssertReviewPrices(adminProbe.Window, "59500.50 ر.ي");
             Check(d.WarrantyApprovals.Count == 1 && d.WarrantyApprovals[0].SaleAmount == "59500.50");
             Check(d.WarrantyCommitments.Count == 1 && d.WarrantyCommitments[0].AgreementRef == "AGR-HANDOVER-2026");
-            Check(!d.Published && adminProbe.ImageCount == 1);
+            var localDemo = cfg.ContainsKey("runtimeDirectory");
+            Check(d.Published == localDemo && adminProbe.ImageCount == 1);
+            if (localDemo)
+            {
+                var sales = await api.GetJsonAsync(adminProbe.Token!, ["v1", "admin", "pos"]);
+                Check(sales["items"]!.AsArray().Count == 2);
+                Check(sales["items"]![0]!["total"]!.ToString() == "59500.50");
+            }
             var bytes = await api.GetImageAsync(adminProbe.Token!, "admin", assetId);
             Check(Sha256Hex(bytes) == expectedSha);
             CaptureDpis(adminProbe.Window, captureDir, "admin-a09-post-restart", 96);
         });
 
-        using var merchantProbe = new MerchantInterfaceProbe(apiUri);
+        using var merchantProbe = new MerchantInterfaceProbe(apiUri, cfg.ContainsKey("runtimeDirectory"));
         merchantProbe.Window.ShowActivated = false;
         merchantProbe.Window.Show();
         merchantProbe.Window.UpdateLayout();
