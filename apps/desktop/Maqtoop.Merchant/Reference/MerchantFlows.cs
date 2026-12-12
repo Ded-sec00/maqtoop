@@ -16,9 +16,10 @@ public sealed partial class InterfaceWindow
 
     void InitializeCart()
     {
-        if(cartInitialized || current!="M17")return;
+        if(liveMode || cartInitialized || current!="M17")return;
         cartInitialized=true;
-        cart[SaleRow(activeTables.First().All.First())]=1;
+        if (activeTables.FirstOrDefault()?.All.FirstOrDefault() is { } first)
+            cart[SaleRow(first)]=1;
     }
 
     void AddSaleItem(ReferenceRow row)
@@ -65,7 +66,7 @@ public sealed partial class InterfaceWindow
             if(text=="٣ صفوف من المعاينة")return rows.Count+" صفوف من المعاينة";
         }
         if(current=="M39" && text=="١٤٢٬٧٥٠" && trialWithdrawals>0)return ArabicQuantity(142750-trialWithdrawals);
-        if(current!="M17")return text;
+        if(current!="M17" || liveMode)return text;
         InitializeCart();
         var y=NumberFromBox(node,1);var x=NumberFromBox(node,0);
         if(x>=390)return text;

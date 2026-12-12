@@ -53,6 +53,10 @@ public sealed partial class InterfaceWindow : Window
             (!liveMode || (liveGuard?.IsActive == true && current is not ("A01" or "M16")));
         if(remember && current!="" && current!=id)history.Push(current);
         canvas.Children.Clear();
+#if !ADMIN
+        DetachMerchantSidebar();
+        refreshDashboardSearch = null;
+#endif
         current=id;
         activity.Text=$"{id} · {screen.GetProperty("title").GetString()} · السجلات المحلية: {records.Count}";
         canvas.Width=screen.GetProperty("width").GetDouble();canvas.Height=screen.GetProperty("height").GetDouble();
@@ -68,7 +72,7 @@ public sealed partial class InterfaceWindow : Window
         BeginReferenceScreen(screen);
         if (!liveMode || HasLiveWorkspace(id))
         {
-            MountReferenceTables(screen);
+            if (!(liveMode && role == "merchant" && id == "M33")) MountReferenceTables(screen);
             ApplyLiveTableOverride(screen);
             foreach (var node in screen.GetProperty("layers").EnumerateArray()) AddLayer(node);
             RenderLiveScreenOverlay();
@@ -109,9 +113,13 @@ public sealed partial class InterfaceWindow : Window
 #if !ADMIN
         RestoreMerchantFilters();
         if (!liveMode || HasLiveWorkspace(id)) MountMerchantImport();
+        if (liveMode) FitMerchantSidebar(screen.GetProperty("height").GetDouble() - 30);
 #else
         ApplyDesktopFilters();
 #endif
+        if (referenceTabSelections.TryGetValue(current, out var tabSelection))
+            UpdateReferenceTabIndicator(tabSelection, false);
+
         if (sameScreen)
         {
             liveScrollViewer.ScrollToVerticalOffset(savedScroll);
@@ -269,6 +277,25 @@ public sealed partial class InterfaceWindow : Window
 
     void AddLayer(JsonElement n)
     {
+#if !ADMIN
+        if (liveMode && current == "M33")
+        {
+            var bounds = Bounds(n.GetProperty("box"));
+            if (bounds.Left < SidebarStart && bounds.Top >= 68) return;
+        }
+        if (liveMode && current is "M16" or "M37")
+        {
+            var bounds = Bounds(n.GetProperty("box"));
+            if (current == "M16" && bounds.Left >= 14 && bounds.Right <= 926 && bounds.Top >= 128)
+                return;
+            if (bounds.Left >= 845 && bounds.Right <= 926 && bounds.Top >= 35 && bounds.Bottom <= 64)
+                return;
+            if (bounds.Left >= 949 && bounds.Top >= 41 && bounds.Bottom <= 86)
+                return;
+            if (current == "M37" && bounds.Top > 150 && Text(n, "vectorIcon") == "i-down")
+                return;
+        }
+#endif
         if(PlaceReferenceTable(n))return;
         var b=n.GetProperty("box").EnumerateArray().Select(v=>v.GetDouble()).ToArray();
         if(b[2]<=0||b[3]<=0)return;
@@ -283,7 +310,7 @@ public sealed partial class InterfaceWindow : Window
         switch(n.GetProperty("type").GetString())
         {
             case "rect":
-                element = new Border { Background=ColorBrush(Text(n,"color")),BorderBrush=ColorBrush(Text(n,"border")),
+                element = new Border { Background=ColorBrush(liveMode && role == "merchant" && current == "M16" && b[0] == 1 && b[1] == 31 ? "#F8F9FB" : Text(n,"color")),BorderBrush=ColorBrush(Text(n,"border")),
                     Opacity=n.TryGetProperty("opacity",out var opacity)?opacity.GetDouble():1,
                     BorderThickness=new Thickness(Number(n,"borderWidth")), CornerRadius=new CornerRadius(Math.Min(Number(n,"radius"),Math.Min(b[2],b[3])/2)) };
                 if (n.TryGetProperty("shadow", out var shadow) && ColorBrush(Text(shadow, "color")) is SolidColorBrush shadowBrush)
@@ -333,15 +360,7 @@ public sealed partial class InterfaceWindow : Window
                     if(merchantImage!=null){element=new Image {Source=merchantImage,Stretch=Stretch.UniformToFill,IsHitTestVisible=false};break;}
                     if (liveMode)
                     {
-                        element = new Border
-                        {
-                            Background = ColorBrush("#f6f6f8"), CornerRadius = new CornerRadius(8),
-                            Child = new TextBlock
-                            {
-                                Text = "أرفق صورة المنتج", Foreground = ColorBrush("#626774"),
-                                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-                            }
-                        };
+                        element = BuildProductImagePicker();
                         break;
                     }
                     if(merchantProductAsset!=null)
@@ -449,6 +468,22 @@ public sealed partial class InterfaceWindow : Window
                     var key=$"{current}:{Number(node,"id")}";
                     var placeholder=Text(node,"label");
                     var isSearch=IsSearchField(node);
+#if !ADMIN
+                    if (isSearch)
+                    {
+                        var fieldBounds = new Rect(b[0], b[1], b[2], b[3]);
+                        var layers = screens.First(s => Text(s, "id") == current).GetProperty("layers");
+                        // Match the icon within this field, including screens with a second search box.
+                        var textRight = layers.EnumerateArray()
+                            .Where(layer => Text(layer, "vectorIcon") == "i-search")
+                            .Select(layer => Bounds(layer.GetProperty("box")))
+                            .Where(icon => fieldBounds.Contains(icon) && icon.Left >= fieldBounds.Left + fieldBounds.Width / 2)
+                            .Select(icon => icon.Left)
+                            .DefaultIfEmpty(fieldBounds.Right)
+                            .Min();
+                        b[2] = textRight - fieldBounds.Left;
+                    }
+#endif
 #if ADMIN
                     var boundAdmin = AdminDisplayText(placeholder);
                     var liveDefault = liveMode
@@ -491,7 +526,7 @@ public sealed partial class InterfaceWindow : Window
                 button.Template=new ControlTemplate(typeof(Button)){VisualTree=factory};
                 AutomationProperties.SetName(button,Text(n,"label"));
                 if(edits.TryGetValue($"{current}:{Number(n,"id")}",out var value)) {button.Content=value;button.Background=Brushes.White;}
-                if(Text(node,"kind")=="tab" && desktopTabs.TryGetValue(current,out var selectedTab) && selectedTab==Text(node,"label"))
+                if(Text(node,"kind")=="tab" && !referenceTabSelections.ContainsKey(current) && desktopTabs.TryGetValue(current,out var selectedTab) && selectedTab==Text(node,"label"))
                 {
                     button.Content=selectedTab;button.Background=ColorBrush("#fff0f2");button.Foreground=ColorBrush("#ab142a");
                     button.HorizontalContentAlignment=HorizontalAlignment.Center;
@@ -531,8 +566,68 @@ public sealed partial class InterfaceWindow : Window
                 "رقم فاتورة أو مورد" or "رقم الحركة أو الفاتورة";
     }
 
+    readonly Dictionary<string, string> referenceTabSelections = new();
+
+    bool UpdateReferenceTabIndicator(string? selection, bool animate)
+    {
+        var tabs = canvas.Children.OfType<Button>().Where(button =>
+            button.Tag is JsonElement layer && Text(layer, "kind") == "tab").ToArray();
+        if (tabs.Length < 2) return false;
+
+        Rect Box(FrameworkElement element) => new(Canvas.GetLeft(element), Canvas.GetTop(element), element.Width, element.Height);
+        var chosen = tabs.FirstOrDefault(button => AutomationProperties.GetName(button) == selection);
+        var indicator = canvas.Children.OfType<Border>().FirstOrDefault(border =>
+            border.Tag is string tag && tag == "ReferenceTabIndicator");
+        if (indicator == null)
+        {
+            indicator = canvas.Children.OfType<Border>().FirstOrDefault(border =>
+                border.Background is SolidColorBrush brush && brush.Color == Colors.White &&
+                tabs.Any(tab => Box(tab) == Box(border)));
+            if (indicator == null) return false;
+            indicator.Tag = "ReferenceTabIndicator";
+            indicator.IsHitTestVisible = false;
+            indicator.Clip = null;
+        }
+        if (chosen == null) return false;
+        var previous = Box(indicator);
+        var target = Box(chosen);
+        Canvas.SetLeft(indicator, target.Left);
+        Canvas.SetTop(indicator, target.Top);
+        indicator.Width = target.Width;
+        indicator.Height = target.Height;
+        foreach (var tab in tabs)
+        {
+            var bounds = Box(tab);
+            foreach (var label in canvas.Children.OfType<TextBlock>().Where(text =>
+                double.IsFinite(text.Width) && double.IsFinite(text.Height) &&
+                double.IsFinite(Canvas.GetLeft(text)) && double.IsFinite(Canvas.GetTop(text)) &&
+                bounds.Contains(Box(text))))
+                label.Foreground = ColorBrush(tab == chosen ? "#AE102C" : "#5B5E6A");
+        }
+
+        void Move(DependencyProperty property, double from, double to)
+        {
+            indicator.BeginAnimation(property, animate && SystemParameters.ClientAreaAnimation && from != to
+                ? new System.Windows.Media.Animation.DoubleAnimation(from, to, TimeSpan.FromMilliseconds(180))
+                {
+                    EasingFunction = new System.Windows.Media.Animation.CubicEase
+                    {
+                        EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut
+                    },
+                    FillBehavior = System.Windows.Media.Animation.FillBehavior.Stop
+                } : null);
+        }
+        Move(Canvas.LeftProperty, previous.Left, target.Left);
+        Move(Canvas.TopProperty, previous.Top, target.Top);
+        Move(WidthProperty, previous.Width, target.Width);
+        Move(HeightProperty, previous.Height, target.Height);
+        return true;
+    }
+
     void Act(JsonElement node)
     {
+        if (Text(node, "kind") == "tab" && UpdateReferenceTabIndicator(Text(node, "label"), true))
+            referenceTabSelections[current] = Text(node, "label");
         if (HandleLiveAction(node)) return;
         if (liveMode)
         {

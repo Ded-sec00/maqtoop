@@ -38,7 +38,30 @@ public sealed partial class InterfaceWindow
         var key = $"{current}:{Number(node,"id")}";
         var value = FieldValue(node,current);
         Control input;
-        if(label == "بيانات الاعتماد" || label.Contains("مرور"))
+        if (liveMode && current == "M37" && label is "القسم" or "لون المتغير")
+        {
+            var options = label == "القسم" ? new[] { "جوال جديد" } : ProductColors;
+            var combo = new ComboBox { ItemsSource = options, IsEditable = label == "لون المتغير",
+                IsTextSearchEnabled = false, Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new Thickness(0) };
+            if (combo.IsEditable)
+            {
+                combo.Text = value;
+                combo.AddHandler(TextBox.TextChangedEvent, new TextChangedEventHandler((_, args) =>
+                {
+                    if (args.OriginalSource is TextBox entry) edits[key] = entry.Text;
+                }));
+            }
+            else combo.SelectedItem = value;
+            combo.SelectionChanged += (_, _) => edits[key] = combo.SelectedItem?.ToString() ?? combo.Text;
+            input = combo;
+        }
+        else if (liveMode && current == "M37" && label is "عملة البيع" or "الفرع")
+        {
+            input = new TextBox { Text = value, IsReadOnly = true, BorderThickness = new Thickness(0),
+                Padding = new Thickness(7, 0, 22, 0), Background = System.Windows.Media.Brushes.Transparent,
+                VerticalContentAlignment = VerticalAlignment.Center };
+        }
+        else if(label == "بيانات الاعتماد" || label.Contains("مرور"))
         {
             input = new PasswordBox {MaxLength=256, PasswordChar='●', Padding=new Thickness(6,2,6,2), BorderThickness=new Thickness(0), Background=System.Windows.Media.Brushes.White, VerticalContentAlignment=VerticalAlignment.Center, ToolTip=liveMode?"أدخل كلمة المرور":"بيانات الاعتماد تُضبط عند ربط الخادم"};
             input.IsEnabled = liveMode && current == "M01";
@@ -71,6 +94,38 @@ public sealed partial class InterfaceWindow
         input.FontFamily=arabic;input.FontSize=10;input.FlowDirection=FlowDirection.RightToLeft;
         if((!liveMode || current!="M01") && (Disabled(node) || label is "الرسوم" or "إجمالي الخصم")) input.IsEnabled=false;
         AutomationProperties.SetName(input,label);
+        if (liveMode && current == "M37" && input is TextBox editable && !editable.IsReadOnly)
+        {
+            var hint = label switch
+            {
+                "الاسم" => "أدخل اسم المنتج",
+                "سعر التاجر" => "سعر التاجر",
+                "لون المتغير" => "لون المتغير",
+                "الوصف" => "أدخل وصف المنتج هنا بالتفصيل...",
+                _ => ""
+            };
+            if (hint.Length > 0)
+            {
+                editable.Padding = new Thickness(7, 0, 23, 0);
+                editable.VerticalScrollBarVisibility = label == "الوصف" ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden;
+                var watermark = new TextBlock
+                {
+                    Text = hint, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#68778B"),
+                    IsHitTestVisible = false, TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(23, 0, 7, 0), FlowDirection = FlowDirection.RightToLeft,
+                    VerticalAlignment = label == "الوصف" ? VerticalAlignment.Top : VerticalAlignment.Center
+                };
+                void UpdateHint() => watermark.Visibility = !editable.IsKeyboardFocusWithin && editable.Text.Length == 0
+                    ? Visibility.Visible : Visibility.Collapsed;
+                editable.TextChanged += (_, _) => UpdateHint();
+                editable.IsKeyboardFocusWithinChanged += (_, _) => UpdateHint();
+                UpdateHint();
+                var fieldWithHint = new Grid();
+                fieldWithHint.Children.Add(editable);
+                fieldWithHint.Children.Add(watermark);
+                return fieldWithHint;
+            }
+        }
         return input;
     }
 
@@ -92,6 +147,7 @@ public sealed partial class InterfaceWindow
             .FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
         var query=search?.Trim();
         desktopQueries[current]=query??"";
+        refreshDashboardSearch?.Invoke();
         foreach(var table in activeTables)
         {
             if(current!="M17")continue;

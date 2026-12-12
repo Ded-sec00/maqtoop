@@ -155,6 +155,7 @@ public sealed partial class InterfaceWindow
             livePrivacyCover = BuildPrivacyCover();
             host.Children.Add(livePrivacyCover);
             signIn = new SignInView(role, ReferenceIcon("i-eye", ColorBrush("#5b6069")),
+                ReferenceIcon("i-user", ColorBrush("#68758a")),
                 SignInFromFormAsync, localDemoMode ? null : ShowLiveServerDialogAsync);
             host.Children.Add(signIn);
             HookLiveWindowLifecycle();
@@ -340,6 +341,7 @@ public sealed partial class InterfaceWindow
         liveMerchantOrders.Clear();
         liveMerchantPos.Clear();
         liveMerchantBatches.Clear();
+        dashboardOrdersLoaded = dashboardPosLoaded = dashboardBatchesLoaded = false;
         liveSelectedBranch = null;
         liveEditingDraft = null;
         liveDraftContent = new();
@@ -407,7 +409,7 @@ public sealed partial class InterfaceWindow
 #if ADMIN
         id is "A01" or "A02" or "A03" or "A06" or "A07" or "A08" or "A09" or "A11" or "A37" or "A46" or "A48";
 #else
-        id is "M16" or "M17" or "M18" or "M20" or "M22" or "M24" or "M26" or "M31" or "M37" or "M39";
+        id is "M16" or "M17" or "M18" or "M20" or "M22" or "M24" or "M26" or "M31" or "M33" or "M37" or "M39";
 #endif
 
     void RenderUnavailableWorkspace()
@@ -462,7 +464,20 @@ public sealed partial class InterfaceWindow
     void RenderLiveScreenOverlay()
     {
         if (!liveMode || liveGuard?.IsActive != true) return;
-        if (current is "A02" or "M16")
+#if !ADMIN
+        if (current == "M33")
+        {
+            RenderMerchantSettings();
+            return;
+        }
+        if (current == "M16")
+        {
+            RenderMerchantDashboard();
+            return;
+        }
+#endif
+#if ADMIN
+        if (current == "A02")
         {
             var grid = new System.Windows.Controls.Primitives.UniformGrid
             {
@@ -471,7 +486,6 @@ public sealed partial class InterfaceWindow
                 Height = 114,
                 FlowDirection = FlowDirection.RightToLeft
             };
-#if ADMIN
             var pending = liveAdminDrafts.Count(d => d.State == "pending_review");
             var cards = new (string Title, string Value, string Hint)[]
             {
@@ -482,16 +496,6 @@ public sealed partial class InterfaceWindow
                     ? $"فواتير الكاشير: {liveAdminCashSaleCount}"
                     : $"المندوبون: {liveAdminCouriers.Count}")
             };
-#else
-            var pending = liveMerchantDrafts.Count(d => d.State == "pending_review");
-            var cards = new (string Title, string Value, string Hint)[]
-            {
-                ("الفرع المخول الحالي", liveSelectedBranch?.Label ?? "لا يوجد فرع", $"الفروع المخولة: {liveBranches.Count}"),
-                ("مسودات ومنتجات الفرع", liveMerchantDrafts.Count.ToString(), $"بانتظار المراجعة: {pending}"),
-                ("الطلبات والمستحقات", liveMerchantOrders.Count.ToString(), "متابعة التسليم والتوريد"),
-                ("حركات POS والمشتريات", (liveMerchantPos.Count + liveMerchantBatches.Count).ToString(), $"بيع: {liveMerchantPos.Count} · شراء: {liveMerchantBatches.Count}")
-            };
-#endif
             foreach (var c in cards)
             {
                 var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -514,7 +518,6 @@ public sealed partial class InterfaceWindow
             Canvas.SetTop(grid, 254);
             canvas.Children.Add(grid);
         }
-#if ADMIN
         else if (current == "A09")
         {
             var reason = liveSelectedAdminDraft?.Reviews.LastOrDefault()?["reason"]?.ToString();
@@ -533,8 +536,9 @@ public sealed partial class InterfaceWindow
             canvas.Children.Add(bar);
         }
 #else
-        else if (current == "M37")
+        if (current == "M37")
         {
+            RenderDashboardHeader(allowBranchChange: false);
             var reason = liveEditingDraft?.Reviews.LastOrDefault()?["reason"]?.ToString();
             var bannerText = liveEditingDraft == null
                 ? $"مسودة جديدة · الفرع: {liveSelectedBranch?.Label ?? "غير محدد"}"
@@ -542,12 +546,12 @@ public sealed partial class InterfaceWindow
                   + (string.IsNullOrWhiteSpace(reason) ? "" : $" · سبب الإدارة: {reason}");
             var bar = new Border
             {
-                Width = 440, MaxHeight = 42, Background = ColorBrush("#fff8f9"), BorderBrush = ColorBrush("#f3c7ce"), BorderThickness = new Thickness(1),
+                MaxWidth = 205, MaxHeight = 37, Background = ColorBrush("#fff8f9"), BorderBrush = ColorBrush("#f3c7ce"), BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FlowDirection = FlowDirection.RightToLeft,
                 Child = new TextBlock { Text = bannerText, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#151923"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }
             };
             bar.IsHitTestVisible = false;
-            Canvas.SetLeft(bar, 240);
+            Canvas.SetRight(bar, canvas.Width - 650);
             Canvas.SetTop(bar, 82);
             canvas.Children.Add(bar);
         }
@@ -938,11 +942,16 @@ public sealed partial class InterfaceWindow
         {
             var loggedIn = liveGuard?.Current != null;
             if (!loggedIn) { _ = ShowLiveServerDialogAsync(); return true; }
+#if !ADMIN
+            if (liveGuard?.Capture() is { } stamp) ShowMerchantAccount(stamp);
+            return true;
+#else
             var confirm = ShowReferencePrompt(this, "الحساب",
                 $"الحساب الحالي: {liveGuard!.Current!.LoginName} ({liveGuard.Current.Role})\n\nهل تريد تسجيل الخروج؟",
                 "تسجيل الخروج");
             if (confirm) _ = LiveLogoutAsync();
             return true;
+#endif
         }
         if (current is "A01" or "M01")
         {

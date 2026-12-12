@@ -42,7 +42,7 @@ public sealed partial class InterfaceWindow
             desktopTabs[current] = label;
             desktopPages[current] = 0;
             ApplyDesktopFilters();
-            Navigate(current, false);
+            if (!referenceTabSelections.ContainsKey(current)) Navigate(current, false);
             return true;
         }
         if (label is "اليوم" or "الفترة" or "الوقت")

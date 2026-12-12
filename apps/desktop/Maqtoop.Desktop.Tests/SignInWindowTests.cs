@@ -78,6 +78,15 @@ internal static class SignInWindowTests
                 window.Show();
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Program.Check(window.WindowState == WindowState.Maximized);
+                var evidence = Environment.GetEnvironmentVariable("MAQTOOP_SIGN_IN_EVIDENCE");
+                if (!string.IsNullOrWhiteSpace(evidence) && role == "merchant")
+                {
+                    using var localMerchant = new MerchantInterfaceProbe(localDemo: true);
+                    localMerchant.Window.Show();
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    Directory.CreateDirectory(evidence);
+                    HandoverCycleTests.CaptureDpis(localMerchant.Window, evidence, "merchant-local-login-maximized", 96);
+                }
                 window.WindowState = WindowState.Normal;
                 foreach (var width in new[] { 1050, 570 })
                 {
@@ -89,7 +98,6 @@ internal static class SignInWindowTests
                     var password = Visible<PasswordBox>(window).Single();
                     Program.Step = $"layout-{width}";
                     Program.Check(Visible<TextBlock>(window).Any(t => t.Name == "RoleTitle") == (role == "admin" || width >= 808));
-                    var evidence = Environment.GetEnvironmentVariable("MAQTOOP_SIGN_IN_EVIDENCE");
                     if (!string.IsNullOrWhiteSpace(evidence))
                     {
                         Directory.CreateDirectory(evidence);
