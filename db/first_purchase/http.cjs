@@ -132,7 +132,7 @@ async function main() {
       gateway:credentials.gateway,
       actors:Object.fromEntries(Object.values(credentials).map(value=>[value.user,value])),
       serviceLogin:credentials.service.user,
-      serviceToken:tokens.service,
+      serviceToken:tokens.service,purchaseExperiment:true,
       provider:{baseUrl:'http://127.0.0.1:'+provider.address().port,webhookSecret:secret},
       workerIntervalMs:0,
       testHooks:{

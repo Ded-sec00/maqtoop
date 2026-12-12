@@ -40,7 +40,6 @@ async function main() {
   });
 
   const ownerPassword = secret();
-  const winWal = path.win32.resolve(walDir);
   const pg = new EmbeddedPostgres({
     databaseDir: dataDir,
     port,
@@ -93,6 +92,11 @@ async function main() {
     const imgBytes = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 230, g: 0, b: 34 } } }).png().toBuffer();
     const imgHash = sha(imgBytes);
     await db.query(`insert into purchase_api.principal(login, actor, active, merchant_id, pool_login, display_name) values ('bk_m', 'merchant', true, 1, 'mq_demo_merchant', 'تاجر التمرين')`);
+    await db.query(`insert into purchase_api.principal(login, actor, active, pool_login, display_name) values ('bk_admin', 'admin', true, 'mq_demo_admin', 'إدارة التمرين')`);
+    await db.query(`insert into purchase.offer(id, stock_id, supply_yer, rate) values (1, 1, 25000, 0.05)`);
+    await db.query(`insert into catalog.offer_selection_evidence(offer_id, merchant_registered_at, offer_listed_at,
+      completed_orders, reliability_percent, courier_road_km, evidence_ref, verified_by)
+      values (1, now() - interval '3 days', now() - interval '2 days', 10, 95, 4.5, 'before-cutoff', 'bk_admin')`);
     await db.query(`insert into purchase_api.account(login_name, principal_login, password_hash) values ('bk_m', 'bk_m', $1)`, [await hashPassword('BkMerchantPass!2026')]);
     await db.query(`insert into catalog.media_asset(owner_login, merchant_id, branch_id, content_type, content, checksum) values ('bk_m', 1, 1, 'image/png', $1, $2)`, [imgBytes, imgHash]);
 
@@ -103,6 +107,7 @@ async function main() {
 
     // 3. Write Transaction AFTER T (accidental delete / post-cutoff SKU) and force WAL archive!
     await db.query(`insert into purchase.sku(id, name) values (2, 'صنف بعد نقطة T يفترض غيابه')`);
+    await db.query(`update catalog.offer_selection_evidence set evidence_ref = 'after-cutoff' where offer_id = 1`);
     await db.query(`select pg_switch_wal()`);
     await new Promise(r => setTimeout(r, 500));
 
@@ -119,6 +124,10 @@ async function main() {
     // V-BK01 Assertions: TX1 present, TX2 absent, media SHA-256 intact!
     const skus = await restored.client.query('select id::int, name from purchase.sku order by id');
     assert.deepEqual(skus.rows, [{ id: 1, name: 'جهاز قبل نقطة T' }], 'PITR must recover pre-T TX and exclude post-T TX');
+    const versions = await restored.client.query(`select version from purchase_api.schema_migration where version in ('015','016') order by version`);
+    assert.deepEqual(versions.rows, [{ version: '015' }, { version: '016' }]);
+    const verification = await restored.client.query('select evidence_ref from catalog.offer_selection_evidence where offer_id = 1');
+    assert.deepEqual(verification.rows, [{ evidence_ref: 'before-cutoff' }]);
 
     const media = await restored.client.query('select content, checksum from catalog.media_asset');
     assert.equal(media.rowCount, 1);

@@ -64,6 +64,8 @@ export function createCatalog({gateway,actorPool,configuredLogins,testHooks,demo
     const url=new URL(request.url,'http://localhost');
     if(demo&&request.method==='GET'&&url.pathname==='/v1/catalog/handsets')return null;
     const route=routeFor(request.method,url.pathname);if(!route)return null;
+    if (route.op === 'review/publish' && !demo)
+      throw new AuthError(409,'CATALOG_POLICY_NOT_CONFIGURED','يتطلب النشر تفعيل بيئة الديمو واعتماد العرض');
     let cursor;
     if(url.search&&!['draft/list','review/list'].includes(route.op)&&!route.history&&!route.options){
       cursor=url.searchParams.get('cursor');

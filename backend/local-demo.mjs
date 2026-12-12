@@ -174,7 +174,7 @@ async function start() {
     const serviceToken = secret();
     await withOwner(config, database, async client => {
       await runMigrations(client, { root: runtime });
-      await provisionRoles(client, database, config.roles);
+      await provisionRoles(client, database, config.roles, { localDemo: true });
       await client.query(`delete from purchase_api.http_session where login = 'mq_service'`);
       await client.query(`insert into purchase_api.http_session(token_hash, login, expires_at)
         values ($1, 'mq_service', clock_timestamp() + interval '1 day')`,
@@ -187,7 +187,7 @@ async function start() {
       actors: Object.fromEntries(poolNames.slice(1).map(role => [role, credentials(role)])),
       serviceLogin: 'mq_service', serviceToken,
       provider: { baseUrl: 'https://sandbox-disabled.invalid', webhookSecret: secret() },
-      catalog: { enabled: true, demo: true }, localDesktopDemo: true, workerIntervalMs: 0,
+      catalog: { enabled: true, demo: true }, localDesktopDemo: true, workerIntervalMs: 1000,
       audit: () => {},
     });
     await api.listen({ host, port: apiPort });

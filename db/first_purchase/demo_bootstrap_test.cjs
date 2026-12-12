@@ -1,7 +1,7 @@
 // Isolated PostgreSQL 16 + HTTP verification for numbered migrations, clean bootstrap,
 // least-privilege role isolation, dynamic tenant/account onboarding, warranty commitment, and health/readiness.
 const assert = require('node:assert/strict');
-const { mkdtemp, rm, readFile, writeFile } = require('node:fs/promises');
+const { copyFile, mkdir, mkdtemp, rm, readFile, writeFile } = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -47,14 +47,14 @@ async function main() {
     await pg.initialise();
     await pg.start();
 
-    // 1. Clean empty DB bootstrap with numbered migrations 001..013
+    // 1. Apply every numbered migration to an empty database.
     await pg.createDatabase('maqtoop_demo_fresh');
     const dbFresh = new Client({ host: '127.0.0.1', port, database: 'maqtoop_demo_fresh', user: 'maq_owner', password: ownerPassword });
     dbFresh.on('error', () => {});
     await dbFresh.connect();
     const firstRun = await runMigrations(dbFresh, { root });
     assert.equal(firstRun.applied.length, firstRun.total, 'All numbered migrations must apply to empty DB');
-    assert.ok(firstRun.total >= 14);
+    assert.ok(firstRun.total >= 16);
 
     // 2. Idempotent re-run applies 0 migrations and preserves schema
     const secondRun = await runMigrations(dbFresh, { root });
@@ -73,7 +73,7 @@ async function main() {
     assert.equal(rollbackOk, true);
     evidence.push({ check: 'fresh-bootstrap-idempotent-and-rollback', migrations: firstRun.total });
 
-    // 4. Upgrade path from pre-013 DB (001..012) to 013
+    // 4. Upgrade both the unversioned 012 baseline and the recorded 014 release.
     await pg.createDatabase('maqtoop_demo_upgrade');
     const dbUpg = new Client({ host: '127.0.0.1', port, database: 'maqtoop_demo_upgrade', user: 'maq_owner', password: ownerPassword });
     await dbUpg.connect();
@@ -82,11 +82,25 @@ async function main() {
       'catalog_options.sql', 'catalog_warranty.sql', 'catalog_warranty_matching.sql']) {
       await dbUpg.query(await readFile(path.join(root, 'db/first_purchase', file), 'utf8'));
     }
+    const previousRoot = path.join(dir, 'release-014');
+    const manifestFile = 'db/migrations/manifest.json';
+    const previousManifest = JSON.parse(await readFile(path.join(root, manifestFile), 'utf8'));
+    previousManifest.migrations = previousManifest.migrations.filter(migration => Number(migration.version) <= 14);
+    for (const migration of previousManifest.migrations) {
+      const targetFile = path.join(previousRoot, migration.path);
+      await mkdir(path.dirname(targetFile), { recursive: true });
+      await copyFile(path.join(root, migration.path), targetFile);
+    }
+    await writeFile(path.join(previousRoot, manifestFile), JSON.stringify(previousManifest));
+    const baselineRun = await runMigrations(dbUpg, { root: previousRoot });
+    assert.deepEqual(baselineRun.applied.map(x => x.version), ['013', '014']);
+    await dbUpg.query("insert into purchase.sku(id, name) values (101, 'سجل إصدار 014')");
     const upgRun = await runMigrations(dbUpg, { root });
-    assert.equal(upgRun.applied.length, 2);
-    assert.deepEqual(upgRun.applied.map(x => x.version), ['013', '014']);
+    assert.deepEqual(upgRun.applied.map(x => x.version), ['015', '016']);
+    assert.equal((await dbUpg.query('select name from purchase.sku where id = 101')).rows[0].name, 'سجل إصدار 014');
+    assert.equal((await runMigrations(dbUpg, { root })).applied.length, 0);
     await dbUpg.end();
-    evidence.push({ check: 'upgrade-from-012-to-014', versions: ['013', '014'] });
+    evidence.push({ check: 'upgrade-012-to-014-and-014-to-016-with-existing-data', versions: ['013', '014', '015', '016'] });
 
     // 5. Empty business tables + least-privilege role provisioning + first Admin bootstrap
     const businessCounts = await dbFresh.query(`select
@@ -138,7 +152,7 @@ async function main() {
       serviceLogin: 'mq_service',
       serviceToken: secret(),
       provider: { baseUrl: 'http://127.0.0.1:1', webhookSecret: secret() },
-      catalog: { enabled: true },
+      catalog: { enabled: true, demo: true },
       workerIntervalMs: 0,
     });
     const addr = await api.listen({ host: '127.0.0.1', port: 0 });

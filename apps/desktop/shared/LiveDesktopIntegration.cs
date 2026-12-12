@@ -468,7 +468,9 @@ public sealed partial class InterfaceWindow
                 ("التجار المسجلون", liveMerchants.Count.ToString(), $"الحسابات النشطة: {liveAccounts.Count(a => a.Active)}"),
                 ("مسودات بانتظار المراجعة", pending.ToString(), $"إجمالي المسودات: {liveAdminDrafts.Count}"),
                 ("الكتالوج المعتمد", liveSkus.Count.ToString(), $"العروض المسجلة: {liveOffers.Count}"),
-                ("الطلبات النشطة", liveAdminOrders.Count.ToString(), $"المندوبون: {liveAdminCouriers.Count}")
+                ("الطلبات النشطة", liveAdminOrders.Count.ToString(), localDemoMode
+                    ? $"فواتير الكاشير: {liveAdminCashSaleCount}"
+                    : $"المندوبون: {liveAdminCouriers.Count}")
             };
 #else
             var pending = liveMerchantDrafts.Count(d => d.State == "pending_review");
@@ -534,7 +536,8 @@ public sealed partial class InterfaceWindow
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FlowDirection = FlowDirection.RightToLeft,
                 Child = new TextBlock { Text = bannerText, FontFamily = arabic, FontSize = 10, Foreground = ColorBrush("#151923"), TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis }
             };
-            Canvas.SetLeft(bar, 20);
+            bar.IsHitTestVisible = false;
+            Canvas.SetLeft(bar, 240);
             Canvas.SetTop(bar, 82);
             canvas.Children.Add(bar);
         }
@@ -961,7 +964,9 @@ public sealed partial class InterfaceWindow
     internal void SetLiveScrollOffset(double offset) => liveScrollViewer.ScrollToVerticalOffset(offset);
     internal string? LiveToken => liveGuard?.Current?.Token;
     internal void LiveNavigate(string screenId) => Navigate(screenId, false);
-    internal async Task LiveRefreshForTestAsync()
+    internal Task LiveRefreshForTestAsync() => RefreshLocalWorkspaceAsync();
+
+    async Task RefreshLocalWorkspaceAsync()
     {
 #if ADMIN
         await RefreshAdminLiveAsync();

@@ -13,6 +13,10 @@
     { "version": "011", "name": "catalog_warranty", "path": "db/first_purchase/catalog_warranty.sql" },
     { "version": "012", "name": "catalog_warranty_matching", "path": "db/first_purchase/catalog_warranty_matching.sql" },
     { "version": "013", "name": "demo_catalog_and_accounts", "path": "db/migrations/013_demo_catalog_and_accounts.sql" },
-    { "version": "014", "name": "demo_commerce_and_ops", "path": "db/migrations/014_demo_commerce_and_ops.sql" }
+    { "version": "014", "name": "demo_commerce_and_ops", "path": "db/migrations/014_demo_commerce_and_ops.sql" },
+    { "version": "015", "name": "purchase_acceptance", "path": "db/migrations/015_purchase_acceptance.sql" },
+    { "version": "016", "name": "warranty_and_operations", "path": "db/migrations/016_warranty_and_operations.sql" },
+    { "version": "017", "name": "local_demo_pos", "path": "db/migrations/017_local_demo_pos.sql" },
+    { "version": "018", "name": "local_demo_simulation", "path": "db/migrations/018_local_demo_simulation.sql" }
   ]
 }

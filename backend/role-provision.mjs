@@ -1,5 +1,5 @@
 // Least-privilege PostgreSQL role & demo-pool provisioning helper (operator role only).
-export async function provisionRoles(db, database, passwords) {
+export async function provisionRoles(db, database, passwords, { localDemo = false } = {}) {
   const specs = [
     ['mq_gateway', null, ['authenticate(text)', 'auth_lookup(text,text)', 'auth_failure(text)', 'auth_login(uuid,integer,text,text)']],
     ['mq_demo_admin', 'admin', [
@@ -9,6 +9,7 @@ export async function provisionRoles(db, database, passwords) {
       'catalog_review_list(jsonb,text)', 'branch_access_read(text,jsonb,text)',
       'branch_access_write(text,jsonb,text,text,text)', 'approve_catalog_warranty(jsonb,text,text,text)',
       'admin_demo_read(text,jsonb,text)', 'admin_demo_write(text,jsonb,text,text,text)',
+      'acceptance_write(text,jsonb,text,text,text)',
       'demo_ops_read(text,jsonb,text)', 'demo_ops_write(text,jsonb,text,text,text)',
     ]],
     ['mq_demo_merchant', 'merchant', [
@@ -21,6 +22,7 @@ export async function provisionRoles(db, database, passwords) {
     ['mq_demo_customer', 'customer', [
       'account_read(text,jsonb,text)', 'account_write(text,jsonb,text)', 'account_credentials(text)',
       'catalog_read(text,jsonb,text)', 'http_read(text,jsonb,text)', 'http_execute(text,jsonb,text,text,text)',
+      'acceptance_write(text,jsonb,text,text,text)', 'warranty_details(text,uuid[])', 'customer_catalog_read(text,jsonb,text)',
       'demo_ops_read(text,jsonb,text)', 'demo_ops_write(text,jsonb,text,text,text)',
     ]],
     ['mq_demo_courier', 'courier', [
@@ -33,6 +35,15 @@ export async function provisionRoles(db, database, passwords) {
       'finish_http_job(uuid,text)', 'record_http_status(uuid,text,text)',
     ]],
   ];
+
+  if (localDemo) {
+    specs.find(([login]) => login === 'mq_demo_admin')[2].push(
+      'local_pos_read(text,text)', 'local_demo_provider_event(text,uuid,text)', 'local_demo_remit(bigint,text,text)'
+    );
+    specs.find(([login]) => login === 'mq_demo_merchant')[2].push(
+      'local_pos_read(text,text)', 'local_pos_sell(jsonb,text,text,text)'
+    );
+  }
 
   // Placeholder IDs exist strictly so pool rows satisfy principal check constraints;
   // dynamic accounts use their own principal row with pool_login pointing to these pools.

@@ -156,9 +156,12 @@ async function main() {
     assert.equal(androidGet.status, 200);
     assert.equal(androidGet.data.content.warrantyOptions.length, 1);
 
+    const longArabicDescription = 'الوصف والتغطية باللغة العربية. '.repeat(125).trim();
+    assert.ok(longArabicDescription.length > 3500 && longArabicDescription.length <= 4000);
     const androidPatch = await req(base1, 'PATCH', `/v1/merchant/catalog/submissions/${draftId}`, andMerTok, {
       ...androidGet.data.content,
       model: 'iPhone 15 Pro',
+      description: longArabicDescription,
       expectedVersion: androidGet.data.version,
     }, 'b1-and-patch');
     assert.equal(androidPatch.status, 200);
@@ -225,6 +228,7 @@ async function main() {
     const persisted = await req(base2, 'GET', `/v1/admin/catalog/submissions/${draftId}`, admTok2);
     assert.equal(persisted.status, 200);
     assert.equal(persisted.data.content.model, 'iPhone 15 Pro');
+    assert.equal(persisted.data.content.description, longArabicDescription);
     assert.equal(persisted.data.warrantyApprovals[0].saleAmount, '229000.50');
     assert.equal(persisted.data.warrantyCommitments[0].agreementRef, 'AGR-RIYADA-06M');
 

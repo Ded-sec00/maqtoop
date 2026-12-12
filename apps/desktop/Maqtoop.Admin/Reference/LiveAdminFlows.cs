@@ -13,6 +13,26 @@ namespace Maqtoop.Desktop;
 public sealed partial class InterfaceWindow
 {
 #if ADMIN
+    int liveAdminCashSaleCount;
+
+    async Task ShowLocalAdminInvoicesAsync()
+    {
+        if (liveApi == null || liveGuard?.Capture() is not { } stamp) return;
+        try
+        {
+            var result = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "admin", "pos"]);
+            if (!liveGuard.IsCurrent(stamp)) return;
+            var invoices = result["items"]!.AsArray().OfType<JsonObject>()
+                .Select(row => $"{row["id"]} · {row["title"]} · الفرع {row["branchId"]} · {row["total"]} ر.ي");
+            ShowLiveMessage("فواتير البيع الحضوري", string.Join("\n", invoices.DefaultIfEmpty("لا توجد فواتير مسجلة.")));
+        }
+        catch (Exception ex)
+        {
+            if (liveGuard.IsCurrent(stamp) && !liveGuard.HandleDenied(ex, stamp))
+                ShowLiveMessage("تعذر فتح الفواتير", ex.Message);
+        }
+    }
+
     async Task RefreshAdminLiveAsync()
     {
         if (!liveMode || liveGuard == null || liveApi == null) return;
@@ -88,6 +108,13 @@ public sealed partial class InterfaceWindow
             }
             catch { }
 
+            if (localDemoMode)
+            {
+                var sales = await liveApi.GetJsonAsync(token, ["v1", "admin", "pos"]);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                liveAdminCashSaleCount = sales["items"]?.AsArray().Count ?? 0;
+            }
+
             if (current is "A11" or "A08" or "A46" or "A02" or "A03" or "A06" or "A07" or "A09" or "A48") Navigate(current, false);
         }
         catch (Exception ex)
@@ -99,6 +126,11 @@ public sealed partial class InterfaceWindow
 
     bool HandleLiveAdminAction(JsonElement node, string label)
     {
+        if (localDemoMode && current == "A02" && label == "تحديث")
+        {
+            _ = RefreshAdminLiveAsync();
+            return true;
+        }
         if (current is "A11" or "A12" or "A13" && (label.Contains("إضافة") || label.Contains("حفظ حساب التاجر")))
         {
             ShowAdminOnboardingDialog();
@@ -127,6 +159,15 @@ public sealed partial class InterfaceWindow
         if (current == "A37" && label == "حفظ القاعدة")
         {
             ShowDeliveryPolicyDialog();
+            return true;
+        }
+        if (localDemoMode && current == "A03" && label == "إجراءات بصلاحية خاصة")
+        {
+            DesktopPick("إجراءات الطلبات والفواتير", ["الطلبات التجريبية", "فواتير البيع الحضوري"], choice =>
+            {
+                if (choice == "الطلبات التجريبية") ShowLocalDemoOrders();
+                else _ = RunLiveActionAsync(ShowLocalAdminInvoicesAsync);
+            });
             return true;
         }
         if (current == "A03" && (label.Contains("إسناد") || label.Contains("مندوب") || label == "تعيين"))
@@ -419,8 +460,21 @@ public sealed partial class InterfaceWindow
         var publishBtn = new Button { Content = "تفعيل العرض للعميل (بيئة الديمو)", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
         root.Children.Add(new TextBlock { Text = "اسم الصنف الموحد:" }); root.Children.Add(skuNameBox);
         root.Children.Add(new TextBlock { Text = "نسبة العمولة (0..1):" }); root.Children.Add(rateBox);
+        var registered = new DatePicker { SelectedDate = DateTime.Today, Margin = new Thickness(0, 0, 0, 6) };
+        var orders = new TextBox { Text = "0", Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6) };
+        var reliability = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6) };
+        var courierKm = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6) };
+        var serialRequired = new CheckBox { Content = "تسجيل الرقم التسلسلي عند التسليم", IsChecked = true, Margin = new Thickness(0, 4, 0, 6) };
+        if (localDemoMode)
+        {
+            root.Children.Add(new TextBlock { Text = "تاريخ تسجيل المورد في التجربة" }); root.Children.Add(registered);
+            root.Children.Add(new TextBlock { Text = "الطلبات المكتملة في آخر 30 يومًا" }); root.Children.Add(orders);
+            root.Children.Add(new TextBlock { Text = "نسبة الجاهزية في موعدها إن توفرت" }); root.Children.Add(reliability);
+            root.Children.Add(new TextBlock { Text = "مسافة الطريق إلى المندوب إن توفرت" }); root.Children.Add(courierKm);
+            root.Children.Add(serialRequired);
+        }
         root.Children.Add(commitBtn);
-        if (!localDemoMode) root.Children.Add(publishBtn);
+        root.Children.Add(publishBtn);
 
         // Decision Section
         root.Children.Add(new TextBlock { Text = "ثالثًا: طلب تعديل أو رفض", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4) });
@@ -499,9 +553,46 @@ public sealed partial class InterfaceWindow
                     currentDraft = await liveApi.SendDraftAsync(stamp.Session.Token, CatalogIntents.LinkProduct(currentDraft.Id, currentDraft.Version, currentDraft.Revision, skuId));
                     if (!liveGuard.IsCurrent(stamp)) return;
                 }
-                var offRes = await liveApi.SendJsonAsync(stamp.Session.Token, CatalogIntents.CreateOffer(currentDraft.BranchId, skuId, qty, supply, rate));
-                if (!liveGuard.IsCurrent(stamp)) return;
-                var offerId = offRes["offerId"]!.GetValue<string>();
+                var offerId = currentDraft.WarrantyCommitments.FirstOrDefault()?.OfferId;
+                if (offerId == null)
+                {
+                    var existing = liveOffers.FirstOrDefault(o => o.BranchId == currentDraft.BranchId && o.SkuId == skuId);
+                    if (localDemoMode) offerId = existing?.OfferId;
+                    if (offerId == null)
+                    {
+                        var offRes = await liveApi.SendJsonAsync(stamp.Session.Token, CatalogIntents.CreateOffer(currentDraft.BranchId, skuId, qty, supply, rate));
+                        if (!liveGuard.IsCurrent(stamp)) return;
+                        offerId = offRes["offerId"]!.GetValue<string>();
+                        await RefreshAdminLiveAsync();
+                        if (!liveGuard.IsCurrent(stamp)) return;
+                    }
+                }
+                if (localDemoMode)
+                {
+                    var evidence = new JsonObject
+                    {
+                        ["offerId"] = offerId,
+                        ["merchantRegisteredAt"] = new DateTimeOffset(registered.SelectedDate ?? DateTime.Today).ToUniversalTime().ToString("O"),
+                        ["offerListedAt"] = DateTimeOffset.UtcNow.ToString("O"),
+                        ["completedOrders"] = int.Parse(orders.Text),
+                        ["evidenceRef"] = opt.Approval.AgreementRef
+                    };
+                    if (!string.IsNullOrWhiteSpace(reliability.Text)) evidence["reliabilityPercent"] = decimal.Parse(NormalizeDecimalInput(reliability.Text), System.Globalization.CultureInfo.InvariantCulture);
+                    if (!string.IsNullOrWhiteSpace(courierKm.Text)) evidence["courierRoadKm"] = decimal.Parse(NormalizeDecimalInput(courierKm.Text), System.Globalization.CultureInfo.InvariantCulture);
+                    if (currentDraft.WarrantyCommitments.Count == 0)
+                    {
+                        await liveApi.SendJsonAsync(stamp.Session.Token,
+                            WriteIntent.New("POST", ["v1", "admin", "acceptance", "offer-evidence"], evidence));
+                        if (!liveGuard.IsCurrent(stamp)) return;
+                    }
+                    await liveApi.SendJsonAsync(stamp.Session.Token,
+                        WriteIntent.New("POST", ["v1", "admin", "acceptance", "warranty-policy"], new()
+                        {
+                            ["submissionId"] = currentDraft.Id, ["revision"] = currentDraft.Revision, ["optionIndex"] = opt.Index,
+                            ["startEvent"] = "delivery", ["serialRequired"] = serialRequired.IsChecked == true
+                        }));
+                    if (!liveGuard.IsCurrent(stamp)) return;
+                }
                 currentDraft = await liveApi.SendDraftAsync(stamp.Session.Token, CatalogIntents.CommitWarranty(
                     currentDraft.Id, currentDraft.Version, currentDraft.Revision, opt.Index, offerId,
                     currentDraft.MerchantId!, opt.Approval.AgreementRef));

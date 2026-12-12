@@ -113,9 +113,15 @@ public sealed partial class InterfaceWindow
                 }
             }
         }
-        if (current == "M17" && (label.Contains("بيع") || label.Contains("حفظ") || label.Contains("إضافة")))
+        if (localDemoMode && current == "M17" && label == "كشف الفواتير")
         {
-            ShowQuickPosOrBatchDialog(isBatch: false);
+            _ = RunLiveActionAsync(ShowLocalSaleHistoryAsync);
+            return true;
+        }
+        if (current == "M17" && (label == "أضف إلى الفاتورة" || label.Contains("بيع") || label.Contains("حفظ") || label.Contains("إضافة")))
+        {
+            if (localDemoMode) _ = RunLiveActionAsync(ShowLocalCashSaleAsync);
+            else ShowQuickPosOrBatchDialog(isBatch: false);
             return true;
         }
         if (current == "M26" && (label.Contains("شراء") || label.Contains("دفعة") || label.Contains("إضافة")))
@@ -455,6 +461,161 @@ public sealed partial class InterfaceWindow
             if (liveGuard.HandleDenied(ex, stamp)) return;
             ShowLiveMessage("تعذر الإرسال", ex.Message);
         }
+    }
+
+    sealed record CashProduct(string SubmissionId, int OptionIndex, string Title, string UnitAmount, int Available, string Duration, string Unit)
+    {
+        public string Label => $"{Title} · ضمان {Duration} {(Unit switch { "year" => "سنة", "day" => "يوم", _ => "شهر" })} · {UnitAmount} ر.ي · المتاح {Available}";
+    }
+
+    async Task ShowLocalCashSaleAsync()
+    {
+        if (liveApi == null || liveGuard?.Capture() is not { } stamp || liveSelectedBranch is not { } branch)
+        {
+            ShowLiveMessage("الفرع", "اختر فرعًا مخولًا أولًا.");
+            return;
+        }
+        JsonObject result;
+        try
+        {
+            result = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "merchant", "pos", "products"]);
+        }
+        catch (Exception ex)
+        {
+            if (liveGuard.IsCurrent(stamp) && !liveGuard.HandleDenied(ex, stamp))
+                ShowLiveMessage("تعذر فتح نقطة البيع", ex.Message);
+            return;
+        }
+        if (!liveGuard.IsCurrent(stamp)) return;
+        var products = result["items"]!.AsArray().OfType<JsonObject>()
+            .Where(item => item["branchId"]?.ToString() == branch.Id)
+            .Select(item => new CashProduct(item["submissionId"]!.ToString(), item["optionIndex"]!.GetValue<int>(),
+                item["title"]!.ToString(), item["unitAmount"]!.ToString(), item["available"]!.GetValue<int>(),
+                item["duration"]!.ToString(), item["unit"]!.ToString())).ToList();
+        if (products.Count == 0)
+        {
+            ShowLiveMessage("نقطة البيع", "لا توجد بضاعة معتمدة ومتاحة لهذا الفرع.");
+            return;
+        }
+
+        var panel = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
+        var picker = new ComboBox { ItemsSource = products, DisplayMemberPath = nameof(CashProduct.Label), SelectedIndex = 0, Margin = new Thickness(0, 4, 0, 12) };
+        var quantity = new TextBox { Text = "1", Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 12) };
+        var commit = new Button { Content = "إتمام البيع النقدي", Background = ColorBrush("#e60022"), Foreground = Brushes.White, Padding = new Thickness(14, 8, 14, 8) };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        System.Windows.Automation.AutomationProperties.SetName(picker, "الصنف وخيار الضمان");
+        System.Windows.Automation.AutomationProperties.SetName(quantity, "الكمية");
+        panel.Children.Add(new TextBlock { Text = "الصنف وخيار الضمان" });
+        panel.Children.Add(picker);
+        panel.Children.Add(new TextBlock { Text = "الكمية" });
+        panel.Children.Add(quantity);
+        panel.Children.Add(commit);
+        panel.Children.Add(status);
+        var dialog = new Window
+        {
+            Owner = this, Title = "إتمام البيع النقدي", Content = panel, Width = 470,
+            SizeToContent = SizeToContent.Height, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+
+        WriteIntent? intent = null;
+        commit.Click += async (_, _) =>
+        {
+            if (!liveGuard.IsCurrent(stamp) || !commit.IsEnabled) return;
+            if (intent == null)
+            {
+                if (picker.SelectedItem is not CashProduct product || !int.TryParse(quantity.Text, out var units) ||
+                    units < 1 || units > product.Available)
+                {
+                    status.Text = "أدخل كمية ضمن المتاح.";
+                    return;
+                }
+                intent = WriteIntent.New("POST", ["v1", "merchant", "pos"], new()
+                {
+                    ["branchId"] = branch.Id, ["submissionId"] = product.SubmissionId,
+                    ["optionIndex"] = product.OptionIndex, ["quantity"] = units
+                });
+            }
+            commit.IsEnabled = picker.IsEnabled = quantity.IsEnabled = false;
+            JsonObject invoice;
+            try
+            {
+                invoice = await liveApi.SendJsonAsync(stamp.Session.Token, intent);
+            }
+            catch (Exception ex)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
+                status.Text = ex.Message;
+                if (ex is ApiException { Status: >= 400 and < 500 })
+                {
+                    intent = null;
+                    picker.IsEnabled = quantity.IsEnabled = true;
+                }
+                commit.IsEnabled = true;
+                return;
+            }
+            if (!liveGuard.IsCurrent(stamp)) return;
+            dialog.Close();
+            await RefreshMerchantLiveAsync();
+            if (liveGuard.IsCurrent(stamp)) ShowLocalInvoice(invoice);
+        };
+        ShowReferenceDialog(dialog);
+    }
+
+    async Task ShowLocalSaleHistoryAsync()
+    {
+        if (liveApi == null || liveGuard?.Capture() is not { } stamp) return;
+        try
+        {
+            var result = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "merchant", "pos"]);
+            if (!liveGuard.IsCurrent(stamp)) return;
+            var invoices = result["items"]!.AsArray().OfType<JsonObject>().ToArray();
+            if (invoices.Length == 0)
+            {
+                ShowLiveMessage("كشف الفواتير", "لا توجد فواتير بيع لهذا الحساب.");
+                return;
+            }
+            var labels = invoices.ToDictionary(row => $"{row["id"]} · {row["title"]} · {row["total"]} ر.ي");
+            DesktopPick("كشف الفواتير", labels.Keys, choice =>
+            {
+                if (liveGuard.IsCurrent(stamp)) ShowLocalInvoice(labels[choice]);
+            });
+        }
+        catch (Exception ex)
+        {
+            if (liveGuard.IsCurrent(stamp) && !liveGuard.HandleDenied(ex, stamp))
+                ShowLiveMessage("تعذر فتح الفواتير", ex.Message);
+        }
+    }
+
+    void ShowLocalInvoice(JsonObject invoice)
+    {
+        var lines = $"فاتورة بيع نقدي\n{invoice["id"]}\n{invoice["createdAt"]}\n" +
+            $"الفرع {invoice["branchId"]}\n\n{invoice["title"]}\n" +
+            $"الكمية {invoice["quantity"]} × {invoice["unitAmount"]} ر.ي\n" +
+            $"الإجمالي {invoice["total"]} ر.ي";
+        var panel = new StackPanel { Margin = new Thickness(24), FlowDirection = FlowDirection.RightToLeft };
+        panel.Children.Add(new TextBlock { Text = lines, TextWrapping = TextWrapping.Wrap, LineHeight = 24 });
+        var print = new Button { Content = "طباعة الفاتورة", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 16, 0, 0) };
+        panel.Children.Add(print);
+        print.Click += (_, _) =>
+        {
+            var printer = new PrintDialog();
+            if (printer.ShowDialog() != true) return;
+            var page = new TextBlock
+            {
+                FontFamily = arabic, FlowDirection = FlowDirection.RightToLeft, Text = lines,
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24), FontSize = 14
+            };
+            var size = new Size(printer.PrintableAreaWidth, printer.PrintableAreaHeight);
+            page.Measure(size);
+            page.Arrange(new Rect(size));
+            printer.PrintVisual(page, "فاتورة مقطوب");
+        };
+        ShowReferenceDialog(new Window
+        {
+            Owner = this, Title = "فاتورة البيع", Content = panel, Width = 420,
+            SizeToContent = SizeToContent.Height, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        });
     }
 
     void ShowQuickPosOrBatchDialog(bool isBatch)

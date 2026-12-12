@@ -488,7 +488,11 @@ public sealed partial class InterfaceWindow : Window
             if (Text(node, "behavior") == "back" || Text(node, "label") == "رجوع")
                 Navigate(history.Count > 0 ? history.Pop() : role == "admin" ? "A02" : "M16", false);
             else if (screens.Any(s => Text(s, "id") == liveTarget))
+            {
                 Navigate(liveTarget);
+                if (localDemoMode && liveTarget is ("A02" or "A03" or "A08" or "M17" or "M20" or "M31"))
+                    _ = RunLiveActionAsync(RefreshLocalWorkspaceAsync);
+            }
             else if (activeTables.Count == 0 || !HandleDesktopAction(node))
                 ShowLiveMessage("الإجراء غير متاح", "هذا الإجراء يحتاج إلى ربطه بخادم مقطوب.");
             return;

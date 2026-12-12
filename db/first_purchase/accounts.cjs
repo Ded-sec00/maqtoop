@@ -127,6 +127,7 @@ async function main() {
     const webhookSecret=newSecret();
     const {createApi}=await import('../../backend/server.mjs');
     api=createApi({
+      purchaseExperiment: true,
       database:{host:process.env.PGHOST,port:Number(process.env.PGPORT),database:process.env.PGDATABASE},
       gateway:credentials.gateway,actors:Object.fromEntries(Object.values(credentials).map(c=>[c.user,c])),
       serviceLogin:credentials.service.user,serviceToken,

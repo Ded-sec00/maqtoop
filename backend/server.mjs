@@ -3,7 +3,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import pg from 'pg';
 import { createAuth, AuthError } from './auth.mjs';
 import { createCatalog } from './catalog.mjs';
-import { createDemoRoutes } from './demo-routes.mjs';
+import { createDemoRoutes, customerWarrantyOrders } from './demo-routes.mjs';
 
 const { Pool } = pg;
 const maximumBodyBytes = 32768;
@@ -57,11 +57,11 @@ function routeFor(method, pathname) {
   throw new HttpError(404,'NOT_FOUND','المسار غير موجود');
 }
 
-function validateBody(operation, body) {
+function validateBody(operation, body, catalogDemo = false) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalidInput();
   let fields = [];
   if (operation === 'quote/create') {
-    const allowed = ['skuId', 'quantity', 'deliveryAddressId', 'optionIndex', 'paymentMethod'];
+    const allowed = ['skuId', 'quantity', 'deliveryAddressId', 'optionIndex', 'paymentMethod', 'submissionId', 'publishedRevision'];
     if (Object.keys(body).some(key => !allowed.includes(key))) throw invalidInput();
     if (['skuId', 'quantity', 'deliveryAddressId'].some(key => !Object.hasOwn(body, key))) throw invalidInput();
     fields = ['skuId', 'quantity', 'deliveryAddressId'];
@@ -82,6 +82,11 @@ function validateBody(operation, body) {
     if (body.quantity !== 1) throw invalidInput();
     if (Object.hasOwn(body, 'optionIndex') && (!Number.isInteger(body.optionIndex) || body.optionIndex < 0 || body.optionIndex > 11)) throw invalidInput();
     if (Object.hasOwn(body, 'paymentMethod') && !['prepaid', 'cod'].includes(body.paymentMethod)) throw invalidInput();
+    if (catalogDemo || Object.hasOwn(body, 'submissionId') || Object.hasOwn(body, 'publishedRevision')) {
+      if (typeof body.submissionId !== 'string' || !uuid.test(body.submissionId) ||
+          !Number.isSafeInteger(body.publishedRevision) || body.publishedRevision < 1 || body.publishedRevision > 2147483647 ||
+          !Object.hasOwn(body, 'optionIndex')) throw invalidInput();
+    }
   }
   if (operation === 'handoff/create' && (!['pickup','delivered'].includes(body.kind) ||
       typeof body.proofToken !== 'string' || body.proofToken.length<1 || body.proofToken.length>1024)) throw invalidInput();
@@ -118,8 +123,13 @@ function publicError(error) {
   if (error.code === 'P0002') return new HttpError(404,'NOT_FOUND','السجل غير موجود');
   if (error.code === 'P0001') {
     const codes = [
+      [/CUSTODY_NOT_COLLECTED/,'CUSTODY_NOT_COLLECTED','سجّل تسليم الطلب وتحصيل النقد قبل التوريد'],
       [/stock|available offer/i,'OUT_OF_STOCK','الكمية غير متوفرة'],
       [/DELIVERY_OUT_OF_RANGE/i,'DELIVERY_OUT_OF_RANGE','الموقع خارج نطاق التوصيل المعتمد في صنعاء'],
+      [/WARRANTY_(OFFER|OPTION)_UNAVAILABLE/,'WARRANTY_OFFER_UNAVAILABLE','لا يوجد عرض صالح لخيار الضمان المحدد'],
+      [/CATALOG_PUBLICATION_(STALE|REQUIRED)/,'CATALOG_PUBLICATION_STALE','تغيّر العرض المعتمد، حدّث الكتالوج وأعد الاختيار'],
+      [/CATALOG_TIE_DATA_REQUIRED/,'CATALOG_TIE_DATA_REQUIRED','بانتظار توثيق المفاضلة بين الموردين'],
+      [/WARRANTY_CLAIM_OUTSIDE_TERM/,'WARRANTY_CLAIM_OUTSIDE_TERM','فتح المطالبة متاح خلال مدة الضمان المعتمدة'],
       [/expir|stale|price/i,'QUOTE_EXPIRED','انتهت صلاحية السعر'],
       [/idempot|fingerprint|request key/i,'IDEMPOTENCY_KEY_REUSED','استُخدم مفتاح الطلب ببيانات مختلفة'],
       [/allocated|replacement|decision|refund|reconciliation/i,'DECISION_ALREADY_COMMITTED','يوجد قرار سابق لهذه الدفعة'],
@@ -128,6 +138,8 @@ function publicError(error) {
     return new HttpError(409,chosen?.[1] || 'CONFLICT',chosen?.[2] || 'تعذّر إتمام العملية بحالتها الحالية');
   }
   if (['22P02','22003','22007','22008','22023'].includes(error.code)) return invalidInput();
+  if (error.code === '23505') return new HttpError(409,'CONFLICT','يوجد سجل بنفس الهوية');
+  if (['23502','23503','23514'].includes(error.code)) return invalidInput();
   if (['ECONNREFUSED','ECONNRESET','ETIMEDOUT','57P01','53300','57014','55P03','40001','40P01'].includes(error.code)) {
     return new HttpError(503,'TEMPORARILY_UNAVAILABLE','الخدمة غير متاحة مؤقتًا، استعلم عن النتيجة ثم أعد نفس الطلب');
   }
@@ -159,10 +171,11 @@ export function createApi(config) {
     return pools.get(login);
   };
   const handleAuth = createAuth({ gateway, actorPool, configuredLogins:Object.keys(config.actors) });
+  const catalogDemo = config.catalog?.enabled === true && config.catalog?.demo === true;
   const handleCatalog = config.catalog?.enabled
-    ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks,demo:Boolean(config.catalog?.demo)}) : null;
-  const handleDemo = config.catalog?.enabled && config.catalog?.demo
-    ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors)}) : null;
+    ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks,demo:catalogDemo}) : null;
+  const handleDemo = catalogDemo
+    ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors),localDemo:config.localDesktopDemo}) : null;
   let timer;
   let worker;
   let closing = false;
@@ -196,9 +209,9 @@ export function createApi(config) {
         return;
       }
       if (config.localDesktopDemo && (request.method === 'POST' || request.method === 'PATCH')) {
-        const localWrite = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog)(?:\/|$)|merchant\/catalog\/)/.test(url.pathname);
-        if (!localWrite || url.pathname.endsWith('/publish')) {
-          throw new HttpError(403, 'DEMO_OPERATION_DISABLED', 'هذا الإجراء خارج نطاق تجربة الإدارة والتاجر');
+        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
+        if (!desktopOperation) {
+          throw new HttpError(403, 'DEMO_OPERATION_DISABLED', 'هذا الإجراء خارج نطاق نسخة Windows التجريبية');
         }
       }
       const authResult = await handleAuth(request,response,{requestId,readBody});
@@ -209,17 +222,65 @@ export function createApi(config) {
       }
       const catalogResult = await handleCatalog?.(request,response,{requestId,readBody});
       if (catalogResult) {operation=catalogResult.operation;status=catalogResult.status;return;}
+      const simulation = config.localDesktopDemo && request.method === 'POST' &&
+        url.pathname.match(/^\/v1\/admin\/local-demo\/(payment|refund|remit)\/([^/]+)$/);
+      if (simulation) {
+        operation = 'local-demo/' + simulation[1];
+        if (url.search || (simulation[1] === 'remit' ? !digits.test(simulation[2]) : !uuid.test(simulation[2]))) {
+          throw invalidInput();
+        }
+        const authorization = request.headers.authorization;
+        if (typeof authorization !== 'string' || !/^Bearer [A-Za-z0-9_-]{20,256}$/.test(authorization)) {
+          throw new HttpError(401, 'INVALID_SESSION', 'الجلسة غير صالحة');
+        }
+        const tokenHash = hash(authorization.slice(7));
+        const { rows: [identity] } = await gateway.query('select purchase_api.authenticate($1) as login', [tokenHash]);
+        if (identity?.login !== 'mq_demo_admin') throw new HttpError(403, 'ACCESS_DENIED', 'هذا الإجراء للإدارة');
+        const key = request.headers['idempotency-key'];
+        if (typeof key !== 'string' || !/^[A-Za-z0-9:._-]{1,200}$/.test(key)) throw invalidInput();
+        const raw = await readBody(request);
+        if (raw.toString('utf8') !== '{}') throw invalidInput();
+
+        client = await actorPool(identity.login).connect();
+        await client.query('begin');
+        transaction = true;
+        let output;
+        if (simulation[1] === 'remit') {
+          const confirmed = await client.query('select purchase_api.local_demo_remit($1,$2,$3) as body',
+            [simulation[2], tokenHash, key]);
+          output = confirmed.rows[0].body;
+        } else {
+          const prepared = await client.query('select purchase_api.local_demo_provider_event($1,$2,$3) as event',
+            [simulation[1], simulation[2], tokenHash]);
+          const event = prepared.rows[0].event;
+          validateBody('provider/event', event);
+          const executed = await actorPool(config.serviceLogin).query(
+            'select * from purchase_api.http_execute($1,$2::jsonb,$3,$4,$5)',
+            ['provider/event', JSON.stringify(event), event.eventId, hash(canonical(event)), serviceHash]);
+          output = executed.rows[0].body;
+        }
+        await client.query('commit');
+        transaction = false;
+        status = 200;
+        response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-request-id': requestId });
+        response.end(JSON.stringify(output));
+        return;
+      }
       const demoResult = await handleDemo?.(request,response,{requestId,readBody});
       if (demoResult) {operation=demoResult.operation;status=demoResult.status;return;}
       if (url.search) throw invalidInput();
       const route = routeFor(request.method,url.pathname);
       operation = route.operation;
+      if (!catalogDemo && config.purchaseExperiment !== true &&
+          ['quote/create', 'checkout/reserve', 'payment/create'].includes(operation)) {
+        throw new HttpError(409,'CATALOG_POLICY_NOT_CONFIGURED','الشراء مغلق في إعداد الخادم الحالي');
+      }
       const raw = await readBody(request);
       let body = {};
       if (request.method === 'POST') {
         if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw invalidInput();
         try {body = JSON.parse(raw.toString('utf8'));} catch {throw invalidInput();}
-        validateBody(operation,body);
+        validateBody(operation,body,catalogDemo);
       } else if (raw.length) throw invalidInput();
       let tokenHash;
       let login;
@@ -258,6 +319,9 @@ export function createApi(config) {
       } else {
         const read = await client.query('select purchase_api.http_read($1,$2::jsonb,$3) as body',[operation,JSON.stringify(data),tokenHash]);
         result = {status:200,body:read.rows[0].body};
+        if (catalogDemo && operation === 'order/get') {
+          [result.body] = await customerWarrantyOrders(client, [result.body], tokenHash);
+        }
       }
       const context = {op:operation,key,client,request,response};
       await config.testHooks?.beforeCommit?.(context);
@@ -298,6 +362,14 @@ export function createApi(config) {
       const job = result.rows[0]?.job;
       if (!job) return null;
       if (!['payment','refund'].includes(job.kind)) throw new Error('Unknown outbox job');
+      if (config.localDesktopDemo) {
+        if (job.action === 'send') {
+          await pool.query('select purchase_api.finish_http_job($1,$2)', [job.jobId, serviceHash]);
+        } else {
+          await pool.query('select purchase_api.record_http_status($1,$2,$3)', [job.jobId, 'pending', serviceHash]);
+        }
+        return job;
+      }
       if (job.action === 'reconcile') {
         const target = new URL('operations/' + encodeURIComponent(job.providerKey),config.provider.baseUrl.replace(/\/?$/,'/'));
         const reply = await fetch(target,{signal:AbortSignal.timeout(5000)});
