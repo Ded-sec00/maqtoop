@@ -51,7 +51,7 @@ public sealed partial class InterfaceWindow
         });
     }
 
-    void ShowReferenceDialog(Window dialog)
+    void ShowReferenceDialog(Window dialog, string? subtitle = null, FrameworkElement? badge = null, bool dimOwner = false)
     {
         var protectedDialog = liveMode && liveGuard?.Current != null;
         if (protectedDialog && liveGuard?.IsActive != true) return;
@@ -70,21 +70,42 @@ public sealed partial class InterfaceWindow
         dialog.Resources.MergedDictionaries.Add(Resources.MergedDictionaries[0]);
         RenderOptions.SetBitmapScalingMode(dialog, BitmapScalingMode.HighQuality);
 
-        var heading = new DockPanel { Margin = new Thickness(14, 8, 14, 8), LastChildFill = true };
+        var heading = new DockPanel { Margin = subtitle == null ? new Thickness(14, 8, 14, 8) : new Thickness(26, 20, 26, 18), LastChildFill = true };
         var close = new Button
         {
             Content = "×", FontSize = 19, Width = 34, Height = 34, Padding = new Thickness(0)
         };
         AutomationProperties.SetName(close, "إغلاق النافذة");
-        DockPanel.SetDock(close, Dock.Right);
+        DockPanel.SetDock(close, subtitle == null ? Dock.Right : Dock.Left);
         close.Click += (_, _) => dialog.Close();
         heading.Children.Add(close);
-        heading.Children.Add(new TextBlock
+        var title = new TextBlock
         {
-            Text = dialog.Title, FontWeight = FontWeights.Bold, FontSize = 17,
+            Text = dialog.Title, FontWeight = FontWeights.Bold, FontSize = subtitle == null ? 17 : 24,
             Foreground = ColorBrush("#171a20"), VerticalAlignment = VerticalAlignment.Center,
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 10, 0)
-        });
+        };
+        if (subtitle == null) heading.Children.Add(title);
+        else
+        {
+            heading.FlowDirection = FlowDirection.LeftToRight;
+            if (badge != null)
+            {
+                DockPanel.SetDock(badge, Dock.Right);
+                heading.Children.Add(badge);
+            }
+            close.Background = ColorBrush("#F0F3F7");
+            close.Foreground = ColorBrush("#47566A");
+            close.VerticalAlignment = VerticalAlignment.Center;
+            var titles = new StackPanel { FlowDirection = FlowDirection.RightToLeft };
+            titles.Children.Add(title);
+            titles.Children.Add(new TextBlock
+            {
+                Text = subtitle, FontSize = 14, Foreground = ColorBrush("#59687E"),
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 10, 0)
+            });
+            heading.Children.Add(titles);
+        }
 
         var panel = new DockPanel { LastChildFill = true, FlowDirection = FlowDirection.RightToLeft };
         KeyboardNavigation.SetTabNavigation(panel, KeyboardNavigationMode.Cycle);
@@ -105,7 +126,7 @@ public sealed partial class InterfaceWindow
         var surface = new Border
         {
             Background = Brushes.White, BorderBrush = ColorBrush("#e7e8ec"),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(subtitle == null ? 12 : 18),
             FlowDirection = FlowDirection.LeftToRight, Child = panel
         };
         dialog.Content = surface;
@@ -139,9 +160,12 @@ public sealed partial class InterfaceWindow
             fade.Completed += (_, _) => { if (dialog.IsVisible) dialog.Close(); };
             surface.BeginAnimation(OpacityProperty, fade);
         };
+        var host = dimOwner ? owner?.Content as Panel : null;
+        var shade = new Border { Background = ColorBrush("#660F1724"), IsHitTestVisible = false };
+        host?.Children.Add(shade);
         if (protectedDialog) sessionDialogs.Add(dialog);
         try { dialog.ShowDialog(); }
-        finally { sessionDialogs.Remove(dialog); }
+        finally { sessionDialogs.Remove(dialog); host?.Children.Remove(shade); }
         if (owner?.IsActive == true && previousFocus is UIElement { IsVisible: true } target)
             Keyboard.Focus(target);
     }

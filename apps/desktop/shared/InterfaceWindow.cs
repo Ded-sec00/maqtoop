@@ -53,6 +53,9 @@ public sealed partial class InterfaceWindow : Window
             (!liveMode || (liveGuard?.IsActive == true && current is not ("A01" or "M16")));
         if(remember && current!="" && current!=id)history.Push(current);
         canvas.Children.Clear();
+#if !ADMIN
+        refreshDashboardSearch = null;
+#endif
         current=id;
         activity.Text=$"{id} · {screen.GetProperty("title").GetString()} · السجلات المحلية: {records.Count}";
         canvas.Width=screen.GetProperty("width").GetDouble();canvas.Height=screen.GetProperty("height").GetDouble();
@@ -269,6 +272,20 @@ public sealed partial class InterfaceWindow : Window
 
     void AddLayer(JsonElement n)
     {
+#if !ADMIN
+        if (liveMode && current is "M16" or "M37")
+        {
+            var bounds = Bounds(n.GetProperty("box"));
+            if (current == "M16" && bounds.Left >= 14 && bounds.Right <= 926 && bounds.Top >= 128)
+                return;
+            if (bounds.Left >= 845 && bounds.Right <= 926 && bounds.Top >= 35 && bounds.Bottom <= 64)
+                return;
+            if (bounds.Left >= 949 && bounds.Top >= 41 && bounds.Bottom <= 86)
+                return;
+            if (current == "M37" && bounds.Top > 150 && Text(n, "vectorIcon") == "i-down")
+                return;
+        }
+#endif
         if(PlaceReferenceTable(n))return;
         var b=n.GetProperty("box").EnumerateArray().Select(v=>v.GetDouble()).ToArray();
         if(b[2]<=0||b[3]<=0)return;
@@ -333,15 +350,7 @@ public sealed partial class InterfaceWindow : Window
                     if(merchantImage!=null){element=new Image {Source=merchantImage,Stretch=Stretch.UniformToFill,IsHitTestVisible=false};break;}
                     if (liveMode)
                     {
-                        element = new Border
-                        {
-                            Background = ColorBrush("#f6f6f8"), CornerRadius = new CornerRadius(8),
-                            Child = new TextBlock
-                            {
-                                Text = "أرفق صورة المنتج", Foreground = ColorBrush("#626774"),
-                                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-                            }
-                        };
+                        element = BuildProductImagePicker();
                         break;
                     }
                     if(merchantProductAsset!=null)
@@ -449,6 +458,22 @@ public sealed partial class InterfaceWindow : Window
                     var key=$"{current}:{Number(node,"id")}";
                     var placeholder=Text(node,"label");
                     var isSearch=IsSearchField(node);
+#if !ADMIN
+                    if (isSearch)
+                    {
+                        var fieldBounds = new Rect(b[0], b[1], b[2], b[3]);
+                        var layers = screens.First(s => Text(s, "id") == current).GetProperty("layers");
+                        // Match the icon within this field, including screens with a second search box.
+                        var textRight = layers.EnumerateArray()
+                            .Where(layer => Text(layer, "vectorIcon") == "i-search")
+                            .Select(layer => Bounds(layer.GetProperty("box")))
+                            .Where(icon => fieldBounds.Contains(icon) && icon.Left >= fieldBounds.Left + fieldBounds.Width / 2)
+                            .Select(icon => icon.Left)
+                            .DefaultIfEmpty(fieldBounds.Right)
+                            .Min();
+                        b[2] = textRight - fieldBounds.Left;
+                    }
+#endif
 #if ADMIN
                     var boundAdmin = AdminDisplayText(placeholder);
                     var liveDefault = liveMode

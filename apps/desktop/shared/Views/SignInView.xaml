@@ -3,6 +3,16 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FlowDirection="RightToLeft" Background="#F6F6F8" Foreground="#171A20">
     <UserControl.Resources>
+        <DrawingBrush x:Key="MerchantDots" TileMode="Tile" Viewport="0,0,25,25"
+                      ViewportUnits="Absolute" Viewbox="0,0,25,25" ViewboxUnits="Absolute" Stretch="None">
+            <DrawingBrush.Drawing>
+                <GeometryDrawing Brush="#59444A59">
+                    <GeometryDrawing.Geometry>
+                        <EllipseGeometry Center="12.5,12.5" RadiusX="1.3" RadiusY="1.3"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
         <Style x:Key="LoginFieldBorder" TargetType="Border">
             <Setter Property="BorderBrush" Value="#D9DDE5"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -41,7 +51,13 @@
     </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
-        <Grid x:Name="LayoutRoot" MaxWidth="1040" Margin="24">
+        <Grid x:Name="CardHost" MaxWidth="1040" Margin="24" VerticalAlignment="Center">
+          <Border x:Name="MerchantFrame" Background="White" CornerRadius="18" Visibility="Collapsed">
+              <Border.Effect>
+                  <DropShadowEffect Color="#272C37" BlurRadius="22" ShadowDepth="10" Direction="270" Opacity="0.18" RenderingBias="Performance"/>
+              </Border.Effect>
+          </Border>
+          <Grid x:Name="LayoutRoot">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="FormColumn" Width="430"/>
                 <ColumnDefinition x:Name="GapColumn" Width="64"/>
@@ -52,25 +68,42 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Border x:Name="BrandPanel" Grid.Column="2" VerticalAlignment="Center" Padding="30">
-                <StackPanel x:Name="BrandContent">
+              <Grid>
+                <Border x:Name="BrandPattern" Visibility="Collapsed" Background="{StaticResource MerchantDots}" IsHitTestVisible="False"/>
+                <StackPanel x:Name="BrandContent" VerticalAlignment="Center">
                     <Image x:Name="HeroMark" Width="168" Height="76" Stretch="Uniform"
                            Source="/Maqtoop.Desktop.UI;component/Assets/Logo.png"
                            FlowDirection="LeftToRight" HorizontalAlignment="Left" AutomationProperties.Name="مقطوب"/>
                     <TextBlock x:Name="RoleTitle" FontSize="28" FontWeight="Bold" TextWrapping="Wrap" Margin="0,14,0,0"/>
                 </StackPanel>
+                <TextBlock x:Name="BrandCaption" Visibility="Collapsed" VerticalAlignment="Bottom"
+                           TextAlignment="Center" Margin="12,0,12,30" TextWrapping="Wrap" Foreground="#A7ADBB"
+                           Text="نظام إدارة المتاجر والطلبات والفروع"/>
+              </Grid>
             </Border>
             <Border x:Name="FormCard" Background="White" BorderBrush="#E4E6EB" BorderThickness="1"
                     CornerRadius="18" Padding="28" VerticalAlignment="Center"
                     KeyboardNavigation.TabNavigation="Cycle">
                 <StackPanel>
                     <TextBlock x:Name="Workspace" FontWeight="Bold" Foreground="#AB142A" Margin="0,0,0,8"/>
-                    <TextBlock Text="تسجيل الدخول" FontSize="25" FontWeight="Bold"/>
+                    <TextBlock x:Name="Heading" Text="تسجيل الدخول" FontSize="25" FontWeight="Bold"/>
                     <TextBlock x:Name="Introduction" Foreground="#5B6069" TextWrapping="Wrap" Margin="0,5,0,20"/>
                     <TextBlock x:Name="AccountLabel" FontWeight="SemiBold" Margin="0,0,0,6"/>
                     <Border Style="{StaticResource LoginFieldBorder}" Margin="0,0,0,13">
-                        <TextBox x:Name="Account" Style="{x:Null}" FontSize="15" MinHeight="42"
-                                 VerticalContentAlignment="Center" Padding="12,1"
-                                 BorderThickness="0" Background="Transparent" FlowDirection="LeftToRight"/>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Image x:Name="AccountIcon" Width="18" Height="18" Margin="14,0,0,0"
+                                   Visibility="Collapsed" IsHitTestVisible="False"/>
+                            <TextBox x:Name="Account" Grid.Column="1" Style="{x:Null}" FontSize="15" MinHeight="42"
+                                     VerticalContentAlignment="Center" Padding="12,1"
+                                     BorderThickness="0" Background="Transparent" FlowDirection="LeftToRight"/>
+                            <TextBlock x:Name="AccountHint" Grid.Column="1" Text="أدخل اسم الحساب أو البريد الإلكتروني"
+                                       Visibility="Collapsed" Margin="12,0" VerticalAlignment="Center" Foreground="#68758A"
+                                       TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                        </Grid>
                     </Border>
                     <TextBlock Text="كلمة المرور" FontWeight="SemiBold" Margin="0,0,0,6"/>
                     <Border Style="{StaticResource LoginFieldBorder}" Margin="0,0,0,16">
@@ -96,16 +129,29 @@
                             </Button>
                         </Grid>
                     </Border>
+                    <Grid x:Name="MerchantOptions" Visibility="Collapsed" Margin="0,0,0,20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <CheckBox x:Name="RememberAccount" Content="تذكرني" MinHeight="28" VerticalContentAlignment="Center"
+                                  ToolTip="تذكّر اسم الحساب حتى إغلاق التطبيق"/>
+                        <Button x:Name="ForgotPassword" Grid.Column="1" Style="{StaticResource LoginAction}"
+                                Content="نسيت كلمة المرور؟" Foreground="#59667D" Background="Transparent" MinHeight="28"/>
+                    </Grid>
                     <TextBlock x:Name="Message" AutomationProperties.LiveSetting="Polite" Foreground="#AB142A"
                                TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,10"/>
                     <Button x:Name="Submit" Style="{StaticResource LoginAction}" AutomationProperties.Name="دخول"
                             Content="تسجيل الدخول" FontWeight="Bold" FontSize="16" Background="#E60022"
                             Foreground="White" MinHeight="44" IsDefault="True"/>
+                    <TextBlock x:Name="MerchantFooter" Visibility="Collapsed" Text="الدعم الفني  •  الشروط والأحكام"
+                               Margin="0,14,0,0" TextAlignment="Center" Foreground="#657186"/>
                     <Border x:Name="ConnectionDivider" Height="1" Background="#E4E6EB" Margin="0,14,0,3"/>
                     <Button x:Name="Connection" Content="إعداد الاتصال بالخادم" Style="{StaticResource LoginAction}"
                             Foreground="#AB142A" Background="White" MinHeight="36"/>
                 </StackPanel>
             </Border>
+        </Grid>
         </Grid>
     </ScrollViewer>
 </UserControl>

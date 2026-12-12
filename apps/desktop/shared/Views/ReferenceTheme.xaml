@@ -4,8 +4,9 @@
     <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#171a20"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
-      <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
-        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+      <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+        <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                      VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}"/>
       </Border>
       <ControlTemplate.Triggers>
         <Trigger Property="IsEnabled" Value="False">
@@ -21,9 +22,14 @@
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
       <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="25"/></Grid.ColumnDefinitions>
         <Border x:Name="Outline" Grid.ColumnSpan="2" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"/>
-        <ContentPresenter Margin="7,2" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" IsHitTestVisible="False"/>
+        <ContentPresenter x:Name="SelectedValuePresenter" Margin="7,0" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}"
+                          ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                          ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}" IsHitTestVisible="False"/>
+        <TextBox x:Name="PART_EditableTextBox" Margin="1,0" Padding="7,0" VerticalContentAlignment="Center"
+                 Background="Transparent" FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}"
+                 IsReadOnly="{TemplateBinding IsReadOnly}" Visibility="Collapsed"/>
         <Image Grid.Column="1" Source="{StaticResource Ref.i-down}" Width="13" Height="13" IsHitTestVisible="False"/>
-        <ToggleButton Grid.ColumnSpan="2" Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
+        <ToggleButton x:Name="DropDownToggle" Grid.ColumnSpan="2" Focusable="False" IsChecked="{Binding IsDropDownOpen,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
           <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
         </ToggleButton>
         <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True" Focusable="False">
@@ -32,7 +38,15 @@
           </Border>
         </Popup>
       </Grid>
-      <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#e60022"/></Trigger></ControlTemplate.Triggers>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Outline" Property="BorderBrush" Value="#e60022"/></Trigger>
+        <Trigger Property="IsEditable" Value="True">
+          <Setter TargetName="SelectedValuePresenter" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+          <Setter TargetName="DropDownToggle" Property="Grid.Column" Value="1"/>
+          <Setter TargetName="DropDownToggle" Property="Grid.ColumnSpan" Value="1"/>
+        </Trigger>
+      </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="DatePicker">
