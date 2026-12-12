@@ -43,13 +43,15 @@ async function main() {
 
   const evidence = [];
   let api;
+  let dbFresh;
+  let dbUpg;
   try {
     await pg.initialise();
     await pg.start();
 
     // 1. Apply every numbered migration to an empty database.
     await pg.createDatabase('maqtoop_demo_fresh');
-    const dbFresh = new Client({ host: '127.0.0.1', port, database: 'maqtoop_demo_fresh', user: 'maq_owner', password: ownerPassword });
+    dbFresh = new Client({ host: '127.0.0.1', port, database: 'maqtoop_demo_fresh', user: 'maq_owner', password: ownerPassword });
     dbFresh.on('error', () => {});
     await dbFresh.connect();
     const firstRun = await runMigrations(dbFresh, { root });
@@ -75,7 +77,8 @@ async function main() {
 
     // 4. Upgrade both the unversioned 012 baseline and the recorded 014 release.
     await pg.createDatabase('maqtoop_demo_upgrade');
-    const dbUpg = new Client({ host: '127.0.0.1', port, database: 'maqtoop_demo_upgrade', user: 'maq_owner', password: ownerPassword });
+    dbUpg = new Client({ host: '127.0.0.1', port, database: 'maqtoop_demo_upgrade', user: 'maq_owner', password: ownerPassword });
+    dbUpg.on('error', () => {});
     await dbUpg.connect();
     for (const file of ['schema.sql', 'security.sql', 'http.sql', 'accounts.sql', 'catalog_drafts.sql',
       'branch_permissions.sql', 'merchant_draft_list.sql', 'catalog_history.sql', 'admin_review_list.sql',
@@ -96,11 +99,15 @@ async function main() {
     assert.deepEqual(baselineRun.applied.map(x => x.version), ['013', '014']);
     await dbUpg.query("insert into purchase.sku(id, name) values (101, 'سجل إصدار 014')");
     const upgRun = await runMigrations(dbUpg, { root });
-    assert.deepEqual(upgRun.applied.map(x => x.version), ['015', '016']);
+    assert.deepEqual(upgRun.applied.map(x => x.version), ['015', '016', '017', '018']);
     assert.equal((await dbUpg.query('select name from purchase.sku where id = 101')).rows[0].name, 'سجل إصدار 014');
     assert.equal((await runMigrations(dbUpg, { root })).applied.length, 0);
     await dbUpg.end();
-    evidence.push({ check: 'upgrade-012-to-014-and-014-to-016-with-existing-data', versions: ['013', '014', '015', '016'] });
+    dbUpg = null;
+    evidence.push({
+      check: 'upgrade-012-to-014-and-014-to-018-with-existing-data',
+      versions: [...baselineRun.applied, ...upgRun.applied].map(migration => migration.version)
+    });
 
     // 5. Empty business tables + least-privilege role provisioning + first Admin bootstrap
     const businessCounts = await dbFresh.query(`select
@@ -312,9 +319,12 @@ async function main() {
     await api.close();
     api = null;
     await dbFresh.end();
+    dbFresh = null;
     console.log(JSON.stringify({ passed: true, evidence }, null, 2));
   } finally {
     await api?.close().catch(() => {});
+    await dbUpg?.end().catch(() => {});
+    await dbFresh?.end().catch(() => {});
     await pg.stop().catch(() => {});
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
