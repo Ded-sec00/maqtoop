@@ -97,6 +97,17 @@ public sealed partial class InterfaceWindow
                 StartNewMerchantDraft();
                 return true;
             }
+            if (label == "حالة النشر")
+            {
+                DesktopPick("حالة المسودة", ["الكل", "مسودة", "قيد المراجعة", "مطلوب تعديل", "مرفوضة", "مسحوبة"], choice =>
+                {
+                    if (choice == "الكل") desktopFilters.Remove("M20");
+                    else desktopFilters["M20"] = (4, choice);
+                    desktopPages["M20"] = 0;
+                    ApplyDesktopFilters();
+                });
+                return true;
+            }
             if (label == "تصدير") return false;
             if (selectedReferenceRow != null && activeTables.FirstOrDefault() is { } tbl)
             {
@@ -126,6 +137,25 @@ public sealed partial class InterfaceWindow
         }
         if (current == "M37")
         {
+            if (label is "البيانات الأساسية" or "الصور والوصف" or "المراجعة")
+            {
+                if (label == "البيانات الأساسية") FocusMerchantControl("الاسم");
+                else if (label == "الصور والوصف") ShowMerchantPhotosAndDescription();
+                else
+                {
+                    ReadM37FieldsIntoLiveDraft();
+                    var title = liveDraftContent["suggestedTitle"]?.ToString();
+                    var images = (liveDraftContent["mediaAssetIds"] as JsonArray)?.Count ?? 0;
+                    var options = (liveDraftContent["warrantyOptions"] as JsonArray)?.Count ?? 0;
+                    var status = liveEditingDraft is { } saved
+                        ? $"المسودة {saved.Id}\nالنسخة {saved.Version}"
+                        : "احفظ المسودة قبل الإرسال للمراجعة.";
+                    ShowProductNotice("معاينة المسودة", string.IsNullOrWhiteSpace(title) ? "مسودة جديدة" : title,
+                        $"الفرع: {liveSelectedBranch?.Label}\nالصور: {images}\nخيارات الضمان: {options}\n{status}",
+                        "i-send", "info");
+                }
+                return true;
+            }
             if (label == "أرفق الأصل") { _ = RunLiveActionAsync(PickAndUploadLiveImageAsync); return true; }
             if (label is "إضافة متغير" or "ولّد خيارًا" or "المتغيرات والدفعات")
             {
@@ -332,6 +362,43 @@ public sealed partial class InterfaceWindow
         }
     }
 
+    void ShowMerchantPhotosAndDescription()
+    {
+        ReadM37FieldsIntoLiveDraft();
+        var panel = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
+        var description = new TextBox
+        {
+            Text = liveDraftContent["description"]?.ToString() ?? "", TextAlignment = TextAlignment.Left,
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 110, MaxLength = 4000,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 12)
+        };
+        System.Windows.Automation.AutomationProperties.SetName(description, "وصف المنتج");
+        panel.Children.Add(new TextBlock { Text = "وصف المنتج" });
+        panel.Children.Add(description);
+        var apply = ProductAction("اعتماد الوصف في المسودة", true);
+        var upload = ProductAction("اعتماد الوصف وإرفاق صورة", false);
+        panel.Children.Add(apply);
+        panel.Children.Add(upload);
+        var dialog = new Window
+        {
+            Owner = this, Title = "الصور والوصف", Content = panel, Width = 500,
+            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        void Apply()
+        {
+            if (liveGuard?.IsActive != true) return;
+            liveDraftContent["description"] = description.Text.Trim();
+            SyncM37FieldsFromLiveDraft();
+            Navigate("M37", false);
+        }
+        var attach = false;
+        apply.Click += (_, _) => { Apply(); dialog.Close(); };
+        upload.Click += (_, _) => { Apply(); attach = true; dialog.Close(); };
+        ShowReferenceDialog(dialog);
+        if (attach && liveGuard?.IsActive == true)
+            _ = RunLiveActionAsync(PickAndUploadLiveImageAsync);
+    }
+
     void ShowMerchantSpecsAndWarrantyDialog()
     {
         ReadM37FieldsIntoLiveDraft();
@@ -344,7 +411,7 @@ public sealed partial class InterfaceWindow
             {
                 Text = value, FontSize = 11, Padding = new Thickness(7, 0, 7, 0), Margin = new Thickness(0, 2, 0, 7),
                 Background = Brushes.White, BorderBrush = ColorBrush("#DEDFE6"), BorderThickness = new Thickness(1),
-                TextAlignment = TextAlignment.Right, VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center,
+                TextAlignment = ltr ? TextAlignment.Right : TextAlignment.Left, VerticalContentAlignment = multiline ? VerticalAlignment.Top : VerticalAlignment.Center,
                 VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Hidden,
                 AcceptsReturn = multiline, TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
                 Height = multiline ? 47 : 27, FlowDirection = ltr ? FlowDirection.LeftToRight : FlowDirection.RightToLeft

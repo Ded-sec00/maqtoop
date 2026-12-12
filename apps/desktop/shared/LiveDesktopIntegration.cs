@@ -937,11 +937,16 @@ public sealed partial class InterfaceWindow
         {
             var loggedIn = liveGuard?.Current != null;
             if (!loggedIn) { _ = ShowLiveServerDialogAsync(); return true; }
+#if !ADMIN
+            if (liveGuard?.Capture() is { } stamp) ShowMerchantAccount(stamp);
+            return true;
+#else
             var confirm = ShowReferencePrompt(this, "الحساب",
                 $"الحساب الحالي: {liveGuard!.Current!.LoginName} ({liveGuard.Current.Role})\n\nهل تريد تسجيل الخروج؟",
                 "تسجيل الخروج");
             if (confirm) _ = LiveLogoutAsync();
             return true;
+#endif
         }
         if (current is "A01" or "M01")
         {
