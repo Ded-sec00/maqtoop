@@ -175,6 +175,63 @@ public sealed partial class InterfaceWindow
         return false;
     }
 
+    void RenderMerchantSettings()
+    {
+        if (liveGuard?.Current is not { } session || liveApi is not { } api) return;
+        var content = new StackPanel { FlowDirection = FlowDirection.RightToLeft };
+        content.Children.Add(DashboardText("الإعدادات", 23, bold: true));
+
+        var connection = new StackPanel();
+        connection.Children.Add(DashboardText("اتصال مقطوب", 16, bold: true));
+        connection.Children.Add(DashboardText($"الحساب · {session.LoginName}", 13));
+        var result = DashboardText("", 13);
+        result.TextWrapping = TextWrapping.Wrap;
+        var test = ProductAction("فحص الاتصال", true);
+        test.HorizontalAlignment = HorizontalAlignment.Left;
+        test.Margin = new Thickness(0, 10, 0, 10);
+        test.Click += async (_, _) =>
+        {
+            if (liveGuard?.Capture() is not { } stamp || !ReferenceEquals(stamp.Session, session)) return;
+            test.IsEnabled = false;
+            result.Text = "جارٍ فحص الاتصال…";
+            try
+            {
+                var page = await api.GetMerchantBranchesAsync(stamp.Session.Token);
+                if (liveGuard.IsCurrent(stamp))
+                    result.Text = page.Items.Count == 0
+                        ? "الاتصال ناجح. لا توجد فروع مخولة لهذا الحساب."
+                        : $"الاتصال ناجح. الفروع المخولة: {string.Join("، ", page.Items.Select(branch => branch.Label))}";
+            }
+            catch (Exception ex)
+            {
+                if (!liveGuard.HandleDenied(ex, stamp) && liveGuard.IsCurrent(stamp))
+                    result.Text = "تعذر الاتصال بخادم مقطوب. أعد المحاولة.";
+            }
+            finally { test.IsEnabled = true; }
+        };
+        connection.Children.Add(test);
+        connection.Children.Add(result);
+        content.Children.Add(new Border
+        {
+            Background = Brushes.White, BorderBrush = ColorBrush("#E5E7EB"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(18), Margin = new Thickness(0, 12, 0, 0), Child = connection
+        });
+
+        var account = ProductAction("إدارة الجلسة", false);
+        account.HorizontalAlignment = HorizontalAlignment.Left;
+        account.Margin = new Thickness(0, 12, 0, 0);
+        account.Click += (_, _) =>
+        {
+            if (liveGuard?.Capture() is { } stamp && ReferenceEquals(stamp.Session, session)) ShowMerchantAccount(stamp);
+        };
+        content.Children.Add(account);
+        content.Width = 900;
+        Canvas.SetLeft(content, 18);
+        Canvas.SetTop(content, 82);
+        canvas.Children.Add(content);
+    }
+
     void OpenMerchantBranchPicker(bool openProducts = false)
     {
         if (liveBranches.Count == 0)

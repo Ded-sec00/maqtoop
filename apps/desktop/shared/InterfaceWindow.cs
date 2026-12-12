@@ -72,7 +72,7 @@ public sealed partial class InterfaceWindow : Window
         BeginReferenceScreen(screen);
         if (!liveMode || HasLiveWorkspace(id))
         {
-            MountReferenceTables(screen);
+            if (!(liveMode && role == "merchant" && id == "M33")) MountReferenceTables(screen);
             ApplyLiveTableOverride(screen);
             foreach (var node in screen.GetProperty("layers").EnumerateArray()) AddLayer(node);
             RenderLiveScreenOverlay();
@@ -278,6 +278,11 @@ public sealed partial class InterfaceWindow : Window
     void AddLayer(JsonElement n)
     {
 #if !ADMIN
+        if (liveMode && current == "M33")
+        {
+            var bounds = Bounds(n.GetProperty("box"));
+            if (bounds.Left < SidebarStart && bounds.Top >= 68) return;
+        }
         if (liveMode && current is "M16" or "M37")
         {
             var bounds = Bounds(n.GetProperty("box"));

@@ -409,7 +409,7 @@ public sealed partial class InterfaceWindow
 #if ADMIN
         id is "A01" or "A02" or "A03" or "A06" or "A07" or "A08" or "A09" or "A11" or "A37" or "A46" or "A48";
 #else
-        id is "M16" or "M17" or "M18" or "M20" or "M22" or "M24" or "M26" or "M31" or "M37" or "M39";
+        id is "M16" or "M17" or "M18" or "M20" or "M22" or "M24" or "M26" or "M31" or "M33" or "M37" or "M39";
 #endif
 
     void RenderUnavailableWorkspace()
@@ -465,6 +465,11 @@ public sealed partial class InterfaceWindow
     {
         if (!liveMode || liveGuard?.IsActive != true) return;
 #if !ADMIN
+        if (current == "M33")
+        {
+            RenderMerchantSettings();
+            return;
+        }
         if (current == "M16")
         {
             RenderMerchantDashboard();
