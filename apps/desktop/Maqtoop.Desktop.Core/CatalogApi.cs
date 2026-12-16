@@ -55,7 +55,10 @@ public sealed class CatalogApi : ICatalogApi
                     try
                     {
                         var error = JsonNode.Parse(await ReadBounded(response, 16384, timeout.Token))?["code"]?.GetValue<string>();
-                        if (error is "CATALOG_VERSION_CONFLICT" or "CATALOG_STATE_CONFLICT" or "IDEMPOTENCY_KEY_REUSED" or "CATALOG_POLICY_NOT_CONFIGURED") code = error;
+                        if (error is "CATALOG_VERSION_CONFLICT" or "CATALOG_STATE_CONFLICT" or "IDEMPOTENCY_KEY_REUSED" or "CATALOG_POLICY_NOT_CONFIGURED"
+                            or "STOCK_CHANGED" or "DUPLICATE_INVOICE" or "COUNT_PENDING" or "OUT_OF_STOCK" or "SERIAL_EXISTS"
+                            or "SHIFT_CHANGED" or "EXPLAIN_DIFFERENCE" or "CASE_PENDING" or "DUPLICATE_RECORD"
+                            or "INSUFFICIENT_FUNDS" or "OFFER_OVERLAP") code = error;
                     }
                     catch (Exception e) when (e is not OperationCanceledException) { /* Untrusted error bodies never reach UI. */ }
                 }
@@ -139,6 +142,12 @@ public sealed class CatalogApi : ICatalogApi
     public async Task<string> UploadImageAsync(string token,UploadIntent intent) => Parse(await Json("POST",Route("merchant","media"),token,upload:intent),d=>Str(d,"assetId"));
     public async Task<JsonObject> SendJsonAsync(string token,WriteIntent intent) => await Json(intent.Method,intent.Segments,token,intent:intent);
     public async Task<JsonObject> GetJsonAsync(string token,string[] segments) => await Json("GET",segments,token);
+    public Task<JsonObject> GetMerchantNoticesAsync(string token, bool unread = false, string? before = null) =>
+        Json("GET", ["v1", "merchant", "notifications"], token, new()
+        {
+            ["unread"] = unread ? "1" : null,
+            ["before"] = before
+        });
     public async Task<JsonArray> GetJsonArrayAsync(string token,string[] segments)
     {
         var bytes = await Request("GET", segments, token);

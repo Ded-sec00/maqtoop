@@ -17,6 +17,12 @@
     { "version": "015", "name": "purchase_acceptance", "path": "db/migrations/015_purchase_acceptance.sql" },
     { "version": "016", "name": "warranty_and_operations", "path": "db/migrations/016_warranty_and_operations.sql" },
     { "version": "017", "name": "local_demo_pos", "path": "db/migrations/017_local_demo_pos.sql" },
-    { "version": "018", "name": "local_demo_simulation", "path": "db/migrations/018_local_demo_simulation.sql" }
+    { "version": "018", "name": "local_demo_simulation", "path": "db/migrations/018_local_demo_simulation.sql" },
+    { "version": "019", "name": "merchant_notifications", "path": "db/migrations/019_merchant_notifications.sql" },
+    { "version": "020", "name": "merchant_workspace", "path": "db/migrations/020_merchant_workspace.sql" },
+    { "version": "021", "name": "merchant_session_duration", "path": "db/migrations/021_merchant_session_duration.sql" },
+    { "version": "022", "name": "merchant_single_activity", "path": "db/migrations/022_merchant_single_activity.sql" },
+    { "version": "023", "name": "merchant_inventory", "path": "db/migrations/023_merchant_inventory.sql" },
+    { "version": "024", "name": "merchant_operations", "path": "db/migrations/024_merchant_operations.sql" }
   ]
 }

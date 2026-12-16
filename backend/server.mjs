@@ -102,14 +102,14 @@ function validateBody(operation, body, catalogDemo = false) {
   }
 }
 
-async function readBody(request) {
+async function readBody(request, limit = maximumBodyBytes) {
   const length = request.headers['content-length'];
-  if (length && (!/^\d+$/.test(length) || Number(length)>maximumBodyBytes)) throw invalidInput();
+  if (length && (!/^\d+$/.test(length) || Number(length)>limit)) throw invalidInput();
   const chunks = [];
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    if (bytes>maximumBodyBytes) throw invalidInput();
+    if (bytes>limit) throw invalidInput();
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
@@ -123,6 +123,7 @@ function publicError(error) {
   if (error.code === 'P0002') return new HttpError(404,'NOT_FOUND','السجل غير موجود');
   if (error.code === 'P0001') {
     const codes = [
+      [/^MERCHANT_ACTIVITY_MISMATCH$/,'MERCHANT_ACTIVITY_MISMATCH','نشاط الفرع يجب أن يطابق نشاط التاجر. أنشئ تاجرًا مستقلًا للنشاط الآخر.'],
       [/CUSTODY_NOT_COLLECTED/,'CUSTODY_NOT_COLLECTED','سجّل تسليم الطلب وتحصيل النقد قبل التوريد'],
       [/stock|available offer/i,'OUT_OF_STOCK','الكمية غير متوفرة'],
       [/DELIVERY_OUT_OF_RANGE/i,'DELIVERY_OUT_OF_RANGE','الموقع خارج نطاق التوصيل المعتمد في صنعاء'],
@@ -174,8 +175,10 @@ export function createApi(config) {
   const catalogDemo = config.catalog?.enabled === true && config.catalog?.demo === true;
   const handleCatalog = config.catalog?.enabled
     ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks,demo:catalogDemo}) : null;
-  const handleDemo = catalogDemo
-    ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors),localDemo:config.localDesktopDemo}) : null;
+  const merchantEnabled = config.catalog?.enabled === true && config.merchantOperations === true;
+  const handleDemo = catalogDemo || merchantEnabled
+    ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors),
+        localDemo:catalogDemo && config.localDesktopDemo,merchantOnly:!catalogDemo}) : null;
   let timer;
   let worker;
   let closing = false;
@@ -209,7 +212,7 @@ export function createApi(config) {
         return;
       }
       if (config.localDesktopDemo && (request.method === 'POST' || request.method === 'PATCH')) {
-        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
+        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$|inventory\/|operations\/)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
         if (!desktopOperation) {
           throw new HttpError(403, 'DEMO_OPERATION_DISABLED', 'هذا الإجراء خارج نطاق نسخة Windows التجريبية');
         }

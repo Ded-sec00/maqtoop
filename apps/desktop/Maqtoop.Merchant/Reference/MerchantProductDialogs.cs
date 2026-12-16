@@ -43,6 +43,7 @@ public sealed partial class InterfaceWindow
         {
             "success" => ("#147648", "#DAF5E6"),
             "warning" => ("#926000", "#FFF0C8"),
+            "info" => ("#215BA9", "#EAF2FF"),
             _ => ("#BC1638", "#FCE2E8")
         };
         var badge = new Border

@@ -21,6 +21,20 @@ internal static class StateTests
         await Test("image-small-source-is-not-upscaled", "state", () => {var image=ImageUtil.FromBytes(Png(32,48));Check(image.PixelWidth==32&&image.PixelHeight==48&&image.IsFrozen);});
         await Test("image-over-source-pixel-budget-is-rejected", "state", () => {try{ImageUtil.FromBytes(Png(4001,4000));}catch(ArgumentException){return;}throw new InvalidOperationException();});
         await Test("image-over-source-dimension-is-rejected", "state", () => {try{ImageUtil.FromBytes(Png(16385,1));}catch(ArgumentException){return;}throw new InvalidOperationException();});
+        await Test("merchant-import-retries-by-branch-and-row", "state", () => {
+            var row=new JsonObject {["suggestedTitle"]="صنف",["initialQuantity"]=2};
+            var intent=CatalogIntents.ImportDraft("10",row);
+            Check(intent.Key==CatalogIntents.ImportDraft("10",row).Key && intent.Key!=CatalogIntents.ImportDraft("20",row).Key);
+            row["initialQuantity"]=4;
+            Check(intent.Key!=CatalogIntents.ImportDraft("10",row).Key);
+        });
+        await Test("merchant-retry-preserves-key-and-rejects-wrong-branch", "state", () => {
+            var sale=CatalogIntents.CreateMerchantPos("10","صنف",3,"100");
+            var recovered=WriteIntent.ResumeMerchant("pos","10",sale.Body,sale.Key);
+            Check(recovered.Key==sale.Key && recovered.Body==sale.Body && sale.Segments.SequenceEqual(recovered.Segments));
+            try{ WriteIntent.ResumeMerchant("pos","11",sale.Body,sale.Key);throw new InvalidOperationException(); }
+            catch(ArgumentException){}
+        });
         await Test("intent-snapshots-json", "state", () => {
             var body=new JsonObject { ["model"]="before" }; var i=CatalogIntents.CreateDraft("1",body); body["model"]="after";
             Check(i.Body.Contains("before") && !i.Body.Contains("after") && i.Key.Length>10);

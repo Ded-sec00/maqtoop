@@ -484,9 +484,9 @@ internal static class HandoverCycleTests
                 var openCash = merchantProbe.Window.Dispatcher.InvokeAsync(() => Click(merchantProbe.Window, "إتمام البيع النقدي"));
                 var cashDialog = await WaitForDialog(merchantProbe.Window, "إتمام البيع النقدي");
                 Click(cashDialog, "إتمام البيع النقدي");
-                var invoiceDialog = await WaitForDialog(merchantProbe.Window, "فاتورة البيع");
-                Check(Descendants(invoiceDialog).OfType<TextBlock>().Any(t => t.Text.Contains("59500.50")));
-                Check(Descendants(invoiceDialog).OfType<Button>().Any(b => b.Content as string == "طباعة الفاتورة"));
+                var invoiceDialog = await WaitForDialog(merchantProbe.Window, "معاينة الطباعة");
+                Check(Descendants(invoiceDialog).OfType<TextBlock>().Any(t => t.Text.Trim() == $"الإجمالي   {59500.50m:#,##0.##} ر.ي"));
+                Check(Descendants(invoiceDialog).OfType<Button>().Any(b => AutomationProperties.GetName(b) == "طباعة الفاتورة" || b.Content as string == "طباعة الفاتورة"));
                 CaptureDpis(invoiceDialog, captureDir, "merchant-cash-invoice", 96);
                 invoiceDialog.Close();
                 await openCash.Task;

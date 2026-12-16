@@ -15,7 +15,7 @@ public sealed partial class InterfaceWindow
     bool cartInitialized;
     bool labelAvailableOnly;
 
-    JsonElement MerchantScreen(string id) => screens.Single(s => Text(s,"id") == id);
+    JsonElement MerchantScreen(string id) => screens.Single(s => Text(s,"id") == MerchantLayoutId(id));
     static bool Disabled(JsonElement node) => node.TryGetProperty("disabled",out var flag) && flag.GetBoolean();
     IEnumerable<JsonElement> MerchantFields(string page) =>
         MerchantScreen(page).GetProperty("layers").EnumerateArray()
@@ -150,7 +150,7 @@ public sealed partial class InterfaceWindow
         refreshDashboardSearch?.Invoke();
         foreach(var table in activeTables)
         {
-            if(current!="M17")continue;
+            if(liveMode || current!="M17")continue;
             foreach(var row in table.All)
             {
                 var item=SaleRow(row);
@@ -165,15 +165,14 @@ public sealed partial class InterfaceWindow
 
     void OpenMerchantRow(TableState table, ReferenceRow row)
     {
+        if(liveMode && IsMerchantRegister(current))
+        {
+            OpenRegisterRow(table,row);
+            return;
+        }
         if(current=="M20")
         {
             OpenProduct(row);
-            return;
-        }
-        if (localDemoMode && current == "M17" && table.All.IndexOf(row) is var saleIndex &&
-            saleIndex >= 0 && saleIndex < liveMerchantPos.Count)
-        {
-            ShowLocalInvoice(liveMerchantPos[saleIndex]);
             return;
         }
         var details = string.Join("\n", table.Columns.Zip(row.Cells,(column,value) => column+" · "+value));

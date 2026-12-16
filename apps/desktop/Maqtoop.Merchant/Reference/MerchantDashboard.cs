@@ -41,8 +41,8 @@ public sealed partial class InterfaceWindow
         var headlines = new UniformGrid { Columns = 4, Height = 78 };
         headlines.Children.Add(DashboardCard("مبيعات نقدية", hasSales ? Money(sales.Sum(SaleAmount)) : "—", "إجمالي المبيعات المسجلة للفرع", "i-cash", "#DDF3ED", "#146957"));
         headlines.Children.Add(DashboardCard("طلبات مدفوعة", hasOrders ? orders.Where(o => o["paymentMethod"]?.ToString() == "prepaid").Select(o => o["orderId"]?.ToString()).Distinct().Count().ToString() : "—", "الطلبات المدفوعة مسبقًا", "i-clipboard", "#FFE6EB", "#A32142"));
-        headlines.Children.Add(DashboardCard("الرصيد المتاح", "—", "غير متاح في هذه النسخة", "i-wallet", "#E1EDFF", "#224F91"));
-        headlines.Children.Add(DashboardCard("تنبيهات مخزون", "—", "غير متاحة في هذه النسخة", "i-alert", "#FFF2D4", "#8B4B0B"));
+        headlines.Children.Add(DashboardCard("الرصيد المتاح", Funds==null?"—":Money(TradeAmount(Cell(Funds,"available"))), "مستحقات الفرع", "i-wallet", "#E1EDFF", "#224F91"));
+        headlines.Children.Add(DashboardCard("تنبيهات مخزون", inventory==null?"—":StockRows("lots").Count(l=>Units(l)==0).ToString(), inventory==null?"تعذر تحميل الأرصدة":"دفعات نافدة", "i-alert", "#FFF2D4", "#8B4B0B"));
         AddDashboardRow(headlines, 0);
 
         var summary = new UniformGrid { Columns = 4, Height = 61, Margin = new Thickness(0, 10, 0, 0) };
@@ -92,7 +92,12 @@ public sealed partial class InterfaceWindow
             if (latest.Length == 0)
                 recent.Children.Add(DashboardEmpty(hasOrders ? "لا توجد طلبات لعرضها حاليًا" : "بيانات الطلبات غير متاحة", "i-clipboard", 92));
             foreach (var order in latest)
-                recent.Children.Add(DashboardText($"#{order["orderId"]}  ·  {order["skuName"]}", 11));
+            {
+                var item=TradeButton($"#{order["orderId"]}  ·  {order["skuName"]}",()=>OpenOrderShare(Cell(order,"orderId")));
+                item.Margin=new Thickness(0,1,0,1);
+                item.MinHeight=23;
+                recent.Children.Add(item);
+            }
 
             var filtered = movements.Where(m => Matches(m.Title) || Matches(m.Kind)).ToArray();
             activityRows.Children.Clear();
@@ -165,6 +170,8 @@ public sealed partial class InterfaceWindow
         // The source clip ends at the original screenshot height. The viewport clips the resized rail.
         sidebar.Clip = null;
         var railHeight = sidebar.Height;
+        var pinned=canvas.Children.OfType<FrameworkElement>()
+            .Where(item=>item!=sidebar && Canvas.GetLeft(item)>=SidebarStart).ToArray();
         void Resize()
         {
             var scale = liveScrollViewer.ViewportWidth / ReferenceWidth;
@@ -178,8 +185,15 @@ public sealed partial class InterfaceWindow
             }
             var extension = referenceViewport.Height - referenceHeight;
             sidebar.Height = railHeight + extension;
+            var visible = scale > 0 && liveScrollViewer.ViewportHeight>0
+                ? Math.Min(referenceViewport.Height, Math.Floor(liveScrollViewer.ViewportHeight/scale)) : referenceViewport.Height;
+            var inset=visible-referenceHeight;
+            var offset=scale>0?liveScrollViewer.VerticalOffset/scale:0;
+            if (tradeScroller != null) tradeScroller.Height = Math.Max(100,445+inset);
             foreach (var (element, top) in footer)
-                Canvas.SetTop(element, top + extension);
+                Canvas.SetTop(element, top + inset);
+            foreach(var item in pinned)
+                item.RenderTransform=new TranslateTransform(0,offset);
         }
 
         merchantSidebarResize = (_, _) => Resize();
@@ -269,7 +283,7 @@ public sealed partial class InterfaceWindow
         if (confirmed && liveGuard?.IsCurrent(stamp) == true) _ = LiveLogoutAsync();
     }
 
-    void RenderDashboardHeader(bool allowBranchChange = true)
+    void MountMerchantBrand()
     {
         var logo = new Image
         {
@@ -277,9 +291,20 @@ public sealed partial class InterfaceWindow
             Width = 98, Height = 44, Stretch = Stretch.Uniform, IsHitTestVisible = false
         };
         AutomationProperties.SetName(logo, "مقطوب");
-        Canvas.SetLeft(logo, 972);
-        Canvas.SetTop(logo, 40);
-        canvas.Children.Add(logo);
+        var surface = new Border { Background=Brushes.White,Width=136,Height=49,CornerRadius=new CornerRadius(6),Child=logo };
+        Canvas.SetLeft(surface,953);
+        Canvas.SetTop(surface,37);
+        canvas.Children.Add(surface);
+        var caption=DashboardText("مساحة التاجر",10,false,"#FFFFFF");
+        caption.FlowDirection=FlowDirection.RightToLeft;
+        caption.Width=136;
+        Canvas.SetLeft(caption,953);
+        Canvas.SetTop(caption,92);
+        canvas.Children.Add(caption);
+    }
+
+    void RenderDashboardHeader(bool allowBranchChange = true)
+    {
         var name = liveSelectedBranch?.Label ?? "لا يوجد فرع مخول";
         var row = new StackPanel { Orientation = Orientation.Horizontal, FlowDirection = FlowDirection.RightToLeft };
         row.Children.Add(DashboardIcon("i-store", "#313A4C", 15));
@@ -314,7 +339,7 @@ public sealed partial class InterfaceWindow
         decimal.TryParse(row["unitAmount"]?.ToString(), CultureInfo.InvariantCulture, out var unit) &&
         int.TryParse(row["quantity"]?.ToString(), out var quantity) ? unit * quantity : 0;
 
-    static string Money(decimal amount) => $"{amount:#,##0.##} ر.ي";
+    static string Money(decimal amount) => $"{amount:#,##0.############################} ر.ي";
     sealed record DashboardMovement(string Title, string Kind, string Amount, DateTimeOffset? Time);
 
     TextBlock DashboardText(string title, double size, bool bold = false, string color = "#151923") => new()

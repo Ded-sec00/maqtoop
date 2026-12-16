@@ -9,6 +9,7 @@ public partial class App : Application
   if (InterfaceWindow.TryRunCommandLine(e.Args, "admin", this)) return;
   try
   {
+   if (!SingleDesktopInstance.TryStart(this, "admin")) { Shutdown(); return; }
    if (e.Args is [LocalDemoRuntime.StartupFlag]) { LocalDemoSetupWindow.Open("admin", this); return; }
    if (e.Args.Contains("--legacy")) { new MainWindow().Show(); return; }
    InterfaceWindow.OpenSignIn("admin").Show();

@@ -9,6 +9,14 @@ public partial class App : Application
         if (InterfaceWindow.TryRunCommandLine(e.Args, "merchant", this)) return;
         try
         {
+            if (!SingleDesktopInstance.TryStart(this, "merchant")) { Shutdown(); return; }
+            if (e.Args is ["--trade-review"])
+            {
+                var review = new InterfaceWindow("merchant");
+                review.OpenTradeReview();
+                review.Show();
+                return;
+            }
             if (e.Args is [LocalDemoRuntime.StartupFlag]) { LocalDemoSetupWindow.Open("merchant", this); return; }
             if (e.Args.Contains("--legacy")) { new MainWindow().Show(); return; }
             InterfaceWindow.OpenSignIn("merchant").Show();

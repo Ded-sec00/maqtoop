@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -36,7 +37,15 @@ public sealed partial class InterfaceWindow
                 var drafts = await liveApi.ListDraftsAsync(stamp.Session.Token, "merchant",
                     new DraftFilter(BranchId: liveSelectedBranch.Id, Limit: 50));
                 if (!liveGuard.IsCurrent(stamp)) return;
-                liveMerchantDrafts.Clear(); liveMerchantDrafts.AddRange(drafts.Items);
+                var allDrafts=drafts.Items.ToList();
+                var cursors=new HashSet<string>();
+                while(drafts.HasMore && drafts.NextCursor is { } cursor && cursors.Add(cursor))
+                {
+                    drafts=await liveApi.ListDraftsAsync(stamp.Session.Token,"merchant",new DraftFilter(BranchId:liveSelectedBranch.Id,Limit:50),cursor);
+                    if(!liveGuard.IsCurrent(stamp))return;
+                    allDrafts.AddRange(drafts.Items);
+                }
+                liveMerchantDrafts.Clear();liveMerchantDrafts.AddRange(allDrafts.DistinctBy(d=>d.Id));
             }
             else
             {
@@ -60,17 +69,48 @@ public sealed partial class InterfaceWindow
             await LoadAsync("pos", liveMerchantPos, loaded => dashboardPosLoaded = loaded);
             await LoadAsync("batches", liveMerchantBatches, loaded => dashboardBatchesLoaded = loaded);
             if (!liveGuard.IsCurrent(stamp)) return;
-            if (current is "M16" or "M20" or "M31" or "M17" or "M26" or "M18" or "M24" or "M39" or "M37") Navigate(current, false);
+            var inventoryBranch=liveSelectedBranch?.Id;
+            inventory=null;
+            if(inventoryBranch!=null)
+            {
+                try
+                {
+                    var snapshot=await liveApi.GetJsonAsync(stamp.Session.Token,["v1","merchant","inventory",inventoryBranch]);
+                    if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=inventoryBranch)return;
+                    inventory=snapshot;
+                }
+                catch(Exception ex){if(liveGuard.HandleDenied(ex,stamp) || !liveGuard.IsCurrent(stamp))return;}
+            }
+            merchantOps=null;
+            if(inventoryBranch!=null)
+            {
+                try
+                {
+                    var records=await liveApi.GetJsonAsync(stamp.Session.Token,["v1","merchant","operations",inventoryBranch]);
+                    if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=inventoryBranch)return;
+                    merchantOps=records;
+                }
+                catch(Exception ex){if(liveGuard.HandleDenied(ex,stamp) || !liveGuard.IsCurrent(stamp))return;}
+            }
+            LoadBranchRecords();
+            trade.LoadFailed=false;
+            if (IsTradePage(current) || IsMerchantRegister(current) || current is "M16" or "M37" or "M29" or "M33") Navigate(current, false);
         }
         catch (Exception ex)
         {
             if (liveGuard.HandleDenied(ex, stamp)) return;
+            if (liveGuard.IsCurrent(stamp) && (IsTradePage(current) || IsMerchantRegister(current)))
+            {
+                trade.LoadFailed=true;
+                Navigate(current,false);
+            }
             activity.Text = ex.Message;
         }
     }
 
     bool HandleLiveMerchantAction(JsonElement node, string label)
     {
+        if (current == "M31" && label == "جاهز للاستلام") { Navigate("M43"); return true; }
         if (current == "M16")
         {
             if (label is "فرع حدة" or "فرع السبعين" or "فتح الفرع" or "كل الفروع" or "تغيير الفرع")
@@ -119,9 +159,9 @@ public sealed partial class InterfaceWindow
                 }
             }
         }
-        if (localDemoMode && current == "M17" && label == "كشف الفواتير")
+        if (current == "M17" && label == "كشف الفواتير")
         {
-            _ = RunLiveActionAsync(ShowLocalSaleHistoryAsync);
+            Navigate("M44");
             return true;
         }
         if (current == "M17" && (label == "أضف إلى الفاتورة" || label.Contains("بيع") || label.Contains("حفظ") || label.Contains("إضافة")))
@@ -130,6 +170,8 @@ public sealed partial class InterfaceWindow
             else ShowQuickPosOrBatchDialog(isBatch: false);
             return true;
         }
+        if (current == "M26" && label == "فاتورة شراء") { Navigate("M51"); return true; }
+        if (current == "M26" && label == "تقرير الأرباح") { Navigate("M57"); return true; }
         if (current == "M26" && (label.Contains("شراء") || label.Contains("دفعة") || label.Contains("إضافة")))
         {
             ShowQuickPosOrBatchDialog(isBatch: true);
@@ -175,32 +217,86 @@ public sealed partial class InterfaceWindow
         return false;
     }
 
+    void RenderMerchantLiveEmptyPanels()
+    {
+        switch (current)
+        {
+            case "M17":
+                AddPanel("ابدأ عملية بيع لإضافة أصناف إلى الفاتورة.", 21, 205, 350);
+                break;
+            case "M31":
+                AddPanel(liveMerchantOrders.Count == 0 ? "لا توجد حصص مسجلة لهذا الفرع." : "اختر حصة من القائمة واضغط الإجراء المطلوب.", 400, 331, 515);
+                AddPanel("تظهر أحداث التسليم عند توفر سجل تنفيذ مرتبط.", 21, 331, 350);
+                break;
+            case "M39":
+                AddPanel("عرض الرصيد وطلبات السحب بانتظار ربط دفتر الحسابات.", 21, 210, 894);
+                break;
+        }
+
+        void AddPanel(string message, double left, double top, double width)
+        {
+            var label = DashboardText(message, 12, false, "#58677D");
+            label.FlowDirection = FlowDirection.RightToLeft;
+            label.TextWrapping = TextWrapping.Wrap;
+            var panel = MerchantWorkspaceCard(label);
+            panel.Width = width;
+            Canvas.SetLeft(panel, left);
+            Canvas.SetTop(panel, top);
+            canvas.Children.Add(panel);
+        }
+    }
+
     void RenderMerchantSettings()
     {
         if (liveGuard?.Current is not { } session || liveApi is not { } api) return;
+        RenderDashboardHeader();
         var content = new StackPanel { FlowDirection = FlowDirection.RightToLeft };
-        content.Children.Add(DashboardText("الإعدادات", 23, bold: true));
+        content.Children.Add(DashboardText("الإعدادات", 25, bold: true));
+        content.Children.Add(DashboardText("إعداد التكامل وأرشيف التاجر", 12, false, "#58677D"));
 
-        var connection = new StackPanel();
-        connection.Children.Add(DashboardText("اتصال مقطوب", 16, bold: true));
-        connection.Children.Add(DashboardText($"الحساب · {session.LoginName}", 13));
-        var result = DashboardText("", 13);
-        result.TextWrapping = TextWrapping.Wrap;
-        var test = ProductAction("فحص الاتصال", true);
-        test.HorizontalAlignment = HorizontalAlignment.Left;
-        test.Margin = new Thickness(0, 10, 0, 10);
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+        content.Children.Add(new Border
+        {
+            BorderBrush = ColorBrush("#E2E6EC"), BorderThickness = new Thickness(0, 0, 0, 1), Child = tabs
+        });
+
+        var connection = new DockPanel { LastChildFill = true, MinHeight = 66 };
+        var connectionInfo = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var result = DashboardText("بانتظار فحص الاتصال", 10, false, "#58677D");
+        var identity = SettingsHeading("اتصال مقطوب", $"الحساب · {session.LoginName}", "i-store", true);
+        connectionInfo.Children.Add(identity);
+        var connectionState = new Border
+        {
+            Margin = new Thickness(46, 2, 0, 0), Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Left, Child = result
+        };
+        connectionInfo.Children.Add(connectionState);
+        DockPanel.SetDock(connectionInfo, Dock.Left);
+        connection.Children.Add(connectionInfo);
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        connection.Children.Add(actions);
+        var test = SettingsAction("فحص الاتصال", "i-sync", true);
         test.Click += async (_, _) =>
         {
             if (liveGuard?.Capture() is not { } stamp || !ReferenceEquals(stamp.Session, session)) return;
             test.IsEnabled = false;
+            result.Foreground = ColorBrush("#58677D");
+            connectionState.Background = Brushes.Transparent;
             result.Text = "جارٍ فحص الاتصال…";
             try
             {
                 var page = await api.GetMerchantBranchesAsync(stamp.Session.Token);
                 if (liveGuard.IsCurrent(stamp))
-                    result.Text = page.Items.Count == 0
-                        ? "الاتصال ناجح. لا توجد فروع مخولة لهذا الحساب."
-                        : $"الاتصال ناجح. الفروع المخولة: {string.Join("، ", page.Items.Select(branch => branch.Label))}";
+                {
+                    result.Text = "● متصل بالخادم";
+                    result.Foreground = ColorBrush("#087140");
+                    connectionState.Background = ColorBrush("#DBF7E8");
+                    result.ToolTip = string.Join("، ", page.Items.Select(branch => branch.Label));
+                }
             }
             catch (Exception ex)
             {
@@ -209,27 +305,82 @@ public sealed partial class InterfaceWindow
             }
             finally { test.IsEnabled = true; }
         };
-        connection.Children.Add(test);
-        connection.Children.Add(result);
-        content.Children.Add(new Border
-        {
-            Background = Brushes.White, BorderBrush = ColorBrush("#E5E7EB"),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(18), Margin = new Thickness(0, 12, 0, 0), Child = connection
-        });
-
-        var account = ProductAction("إدارة الجلسة", false);
-        account.HorizontalAlignment = HorizontalAlignment.Left;
-        account.Margin = new Thickness(0, 12, 0, 0);
-        account.Click += (_, _) =>
+        var account = SettingsAction("إدارة الجلسة", "i-user");
+        void OpenAccount()
         {
             if (liveGuard?.Capture() is { } stamp && ReferenceEquals(stamp.Session, session)) ShowMerchantAccount(stamp);
-        };
-        content.Children.Add(account);
-        content.Width = 900;
-        Canvas.SetLeft(content, 18);
-        Canvas.SetTop(content, 82);
-        canvas.Children.Add(content);
+        }
+        account.Click += (_, _) => OpenAccount();
+        var notices = SettingsAction("فتح مركز الإشعارات", "i-bell");
+        notices.Click += (_, _) => Navigate(MerchantNoticesScreen);
+        var employees = SettingsAction("الفروع والموظفون", "i-users");
+        employees.Click += (_, _) => Navigate("M29");
+        foreach (var button in new[] { employees, notices, account, test }) actions.Children.Add(button);
+
+        content.Children.Add(MerchantWorkspaceCard(connection));
+        var sections = new StackPanel();
+        content.Children.Add(sections);
+        var (settings, archive) = AddMerchantWorkspaceSections(sections);
+        var integrationLabel = DashboardText("تكامل النظام والربط", 11, true);
+        var archiveLabel = DashboardText("أرشيف التاجر", 11, true);
+        Border integrationTab = null!, archiveTab = null!;
+        void SelectSection(bool showArchive)
+        {
+            settings.Visibility = showArchive ? Visibility.Collapsed : Visibility.Visible;
+            archive.Visibility = showArchive ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var (tab, text, active) in new[] { (integrationTab, integrationLabel, !showArchive), (archiveTab, archiveLabel, showArchive) })
+            {
+                tab.BorderBrush = active ? ColorBrush("#E60022") : Brushes.Transparent;
+                tab.Background = active ? ColorBrush("#F2F3F6") : Brushes.Transparent;
+                text.Foreground = ColorBrush(active ? "#C40024" : "#394558");
+            }
+        }
+        integrationTab = AddTab(integrationLabel, () => SelectSection(false));
+        AddTab(DashboardText("إدارة الجلسة", 11, true), OpenAccount);
+        AddTab(DashboardText("الفروع والموظفون", 11, true), () => Navigate("M29"));
+        AddTab(DashboardText("مركز الإشعارات", 11, true), () => Navigate(MerchantNoticesScreen));
+        archiveTab = AddTab(archiveLabel, () => SelectSection(true));
+        SelectSection(false);
+        MountMerchantWorkspace(content);
+        content.Loaded += (_, _) => test.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+        Border AddTab(TextBlock text, Action activate)
+        {
+            var button = new Button
+            {
+                Content = text, Padding = new Thickness(13, 5, 13, 5),
+                BorderThickness = new Thickness(0), Background = Brushes.Transparent, MinHeight = 28
+            };
+            AutomationProperties.SetName(button, text.Text);
+            button.Click += (_, _) => activate();
+            var tab = new Border { BorderThickness = new Thickness(0, 0, 0, 2), Child = button };
+            tabs.Children.Add(tab);
+            return tab;
+        }
+    }
+
+    bool CanLeaveMerchantBranch()
+    {
+        if(livePendingMerchantWrite!=null)
+        {
+            ShowLiveMessage("تغيير الفرع","تحقق من نتيجة حفظ المسودة قبل تغيير الفرع.");
+            return false;
+        }
+        if(trade.Serials.Count==0
+            && trade.PurchaseName+trade.PurchaseRef+trade.Product+trade.Quantity+trade.Cost+trade.Issue=="")return true;
+        return ShowReferencePrompt(this,"تغيير الفرع","سيؤدي تغيير الفرع إلى مسح مسودات الجلسة غير المحفوظة. هل تريد المتابعة؟","تغيير الفرع");
+    }
+
+    void ClearMerchantBranchContext()
+    {
+        liveMerchantDrafts.Clear();
+        desktopFilters.Clear();desktopQueries.Clear();desktopPages.Clear();desktopTabs.Clear();
+        merchantFilters.Clear();
+        edits.Clear();history.Clear();referenceTables.Clear();selectedReferenceRow=null;
+        liveEditingDraft=null;liveDraftContent=new();liveDraftImages.Clear();merchantImage=null;
+        liveMerchantConflictMessage=null;livePendingMerchantWrite=null;
+        merchantOps=null;inventory=null;stockBatch=stockNotice="";
+        trade=new();
     }
 
     void OpenMerchantBranchPicker(bool openProducts = false)
@@ -257,7 +408,13 @@ public sealed partial class InterfaceWindow
         ShowReferenceDialog(dialog, "يرجى تحديد الفرع المطلوب للعمل وإدارة المبيعات");
         if (confirmed == null || liveGuard?.IsCurrent(stamp) != true ||
             liveBranches.FirstOrDefault(branch => branch.Id == confirmed.Id) is not { } authorized) return;
-        liveSelectedBranch = authorized;
+        if(liveSelectedBranch?.Id!=authorized.Id)
+        {
+            if(!CanLeaveMerchantBranch()) return;
+            ClearMerchantBranchContext();
+            liveSelectedBranch=authorized;
+            Navigate(current,false);
+        }
         if (openProducts) _ = RefreshMerchantLiveAndOpenM20Async();
         else _ = RefreshMerchantLiveAsync();
     }
@@ -309,8 +466,9 @@ public sealed partial class InterfaceWindow
         if (stamp == null) return;
         try
         {
+            var source=current;
             var fresh = await liveApi.GetDraftAsync(stamp.Session.Token, "merchant", draftId);
-            if (!liveGuard.IsCurrent(stamp)) return;
+            if (!liveGuard.IsCurrent(stamp) || source!=current || fresh.BranchId!=liveSelectedBranch?.Id) return;
             liveEditingDraft = fresh;
             liveDraftContent = (JsonObject)fresh.Content.DeepClone();
             livePendingMerchantWrite = null;
@@ -320,7 +478,7 @@ public sealed partial class InterfaceWindow
             foreach (var assetId in fresh.MediaIds)
             {
                 var bytes = await liveApi.GetImageAsync(stamp.Session.Token, "merchant", assetId);
-                if (!liveGuard.IsCurrent(stamp)) return;
+                if (!liveGuard.IsCurrent(stamp) || source!=current || fresh.BranchId!=liveSelectedBranch?.Id || liveEditingDraft?.Id!=fresh.Id) return;
                 liveDraftImages[assetId] = ImageUtil.FromBytes(bytes);
                 merchantImage ??= LoadFrozenBitmapImage(bytes);
             }
@@ -482,7 +640,8 @@ public sealed partial class InterfaceWindow
             var field = new StackPanel { Margin = new Thickness(4, 0, 4, 0) };
             var caption = new TextBlock { Text = label, FontSize = 11, FontWeight = FontWeights.SemiBold,
                 Foreground = ColorBrush("#394558"), LineHeight = 17, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
-            System.Windows.Automation.AutomationProperties.SetLabeledBy(input, caption);
+            AutomationProperties.SetName(input,label.TrimEnd(':'));
+            AutomationProperties.SetLabeledBy(input, caption);
             field.Children.Add(caption);
             field.Children.Add(input);
             root.Children.Add(field);
@@ -522,7 +681,7 @@ public sealed partial class InterfaceWindow
         Group(storageBox, ramBox, colorBox);
         Group(supplyBox, qtyBox);
 
-        root.Children.Add(new TextBlock { Text = "خيار الضمان المهيكل (حتى 12 خيارًا):", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 6) });
+        root.Children.Add(new TextBlock { Text = "خيار الضمان الأول · تبقى الخيارات الإضافية المحفوظة دون تعديل", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 6) });
         var wOpts = liveDraftContent["warrantyOptions"] as JsonArray ?? new JsonArray();
         var w0 = wOpts.Count > 0 && wOpts[0] is JsonObject jo ? jo : new JsonObject();
         var wDuration = AddInput("مدة الضمان (عدد صحيح 1..9999):", w0["duration"]?.ToString() ?? "12", ltr: true);
@@ -594,7 +753,7 @@ public sealed partial class InterfaceWindow
             {
                 if (wOpts.Count == 0) wOpts.Add(option);
                 else wOpts[0] = option;
-                liveDraftContent["warrantyOptions"] = wOpts;
+                if (wOpts.Parent==null) liveDraftContent["warrantyOptions"] = wOpts;
             }
 
             SyncM37FieldsFromLiveDraft();
@@ -631,7 +790,7 @@ public sealed partial class InterfaceWindow
                 : CatalogIntents.UpdateDraft(liveEditingDraft.Id, liveEditingDraft.Version, payload));
             livePendingMerchantWrite = intent;
             var saved = await liveApi.SendDraftAsync(stamp.Session.Token, intent);
-            if (!liveGuard.IsCurrent(stamp)) return;
+            if (!liveGuard.IsCurrent(stamp) || saved.BranchId!=liveSelectedBranch?.Id) return;
             livePendingMerchantWrite = null;
             liveEditingDraft = saved;
             liveDraftContent = (JsonObject)saved.Content.DeepClone();
@@ -783,102 +942,116 @@ public sealed partial class InterfaceWindow
         ShowReferenceDialog(dialog);
     }
 
-    async Task ShowLocalSaleHistoryAsync()
-    {
-        if (liveApi == null || liveGuard?.Capture() is not { } stamp) return;
-        try
-        {
-            var result = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "merchant", "pos"]);
-            if (!liveGuard.IsCurrent(stamp)) return;
-            var invoices = result["items"]!.AsArray().OfType<JsonObject>().ToArray();
-            if (invoices.Length == 0)
-            {
-                ShowLiveMessage("كشف الفواتير", "لا توجد فواتير بيع لهذا الحساب.");
-                return;
-            }
-            var labels = invoices.ToDictionary(row => $"{row["id"]} · {row["title"]} · {row["total"]} ر.ي");
-            DesktopPick("كشف الفواتير", labels.Keys, choice =>
-            {
-                if (liveGuard.IsCurrent(stamp)) ShowLocalInvoice(labels[choice]);
-            });
-        }
-        catch (Exception ex)
-        {
-            if (liveGuard.IsCurrent(stamp) && !liveGuard.HandleDenied(ex, stamp))
-                ShowLiveMessage("تعذر فتح الفواتير", ex.Message);
-        }
-    }
-
-    void ShowLocalInvoice(JsonObject invoice)
-    {
-        var lines = $"فاتورة بيع نقدي\n{invoice["id"]}\n{invoice["createdAt"]}\n" +
-            $"الفرع {invoice["branchId"]}\n\n{invoice["title"]}\n" +
-            $"الكمية {invoice["quantity"]} × {invoice["unitAmount"]} ر.ي\n" +
-            $"الإجمالي {invoice["total"]} ر.ي";
-        var panel = new StackPanel { Margin = new Thickness(24), FlowDirection = FlowDirection.RightToLeft };
-        panel.Children.Add(new TextBlock { Text = lines, TextWrapping = TextWrapping.Wrap, LineHeight = 24 });
-        var print = new Button { Content = "طباعة الفاتورة", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 16, 0, 0) };
-        panel.Children.Add(print);
-        print.Click += (_, _) =>
-        {
-            var printer = new PrintDialog();
-            if (printer.ShowDialog() != true) return;
-            var page = new TextBlock
-            {
-                FontFamily = arabic, FlowDirection = FlowDirection.RightToLeft, Text = lines,
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24), FontSize = 14
-            };
-            var size = new Size(printer.PrintableAreaWidth, printer.PrintableAreaHeight);
-            page.Measure(size);
-            page.Arrange(new Rect(size));
-            printer.PrintVisual(page, "فاتورة مقطوب");
-        };
-        ShowReferenceDialog(new Window
-        {
-            Owner = this, Title = "فاتورة البيع", Content = panel, Width = 420,
-            SizeToContent = SizeToContent.Height, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
-        });
-    }
-
-    void ShowQuickPosOrBatchDialog(bool isBatch)
+    void ShowQuickPosOrBatchDialog(bool isBatch,JsonObject? lot=null)
     {
         if (liveGuard == null || liveApi == null || liveSelectedBranch == null)
         { ShowLiveMessage("الفرع", "اختر فرعًا مخولًا أولًا."); return; }
-        var root = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
-        var f1 = new TextBox { Margin = new Thickness(0, 4, 0, 10), Padding = new Thickness(8, 6, 8, 6) };
-        var f2 = new TextBox { Margin = new Thickness(0, 4, 0, 10), Padding = new Thickness(8, 6, 8, 6), Text = isBatch ? "INV-01" : "1" };
-        var f3 = new TextBox { Margin = new Thickness(0, 4, 0, 10), Padding = new Thickness(8, 6, 8, 6), Text = isBatch ? "10" : "5000" };
-        var f4 = new TextBox { Margin = new Thickness(0, 4, 0, 10), Padding = new Thickness(8, 6, 8, 6), Text = isBatch ? "45000" : "" };
-        root.Children.Add(new TextBlock { Text = isBatch ? "اسم المورد" : "اسم الصنف" });
-        root.Children.Add(f1);
-        root.Children.Add(new TextBlock { Text = isBatch ? "رقم الفاتورة" : "الكمية" });
-        root.Children.Add(f2);
-        root.Children.Add(new TextBlock { Text = isBatch ? "الكمية" : "سعر الوحدة (ر.ي)" });
-        root.Children.Add(f3);
-        if (isBatch) { root.Children.Add(new TextBlock { Text = "تكلفة الوحدة (ر.ي)" }); root.Children.Add(f4); }
-        var saveBtn = new Button { Content = "حفظ فعلي", Background = ColorBrush("#e60022"), Foreground = Brushes.White, Padding = new Thickness(14, 8, 14, 8) };
-        root.Children.Add(saveBtn);
-        var dlg = new Window
-        {
-            Owner = this, Title = isBatch ? "تسجيل دفعة شراء" : "تسجيل عملية بيع POS",
-            Content = root, Width = 400, SizeToContent = SizeToContent.Height, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        var branch=liveSelectedBranch;
+        var stamp=liveGuard.Capture();
+        if(stamp==null) return;
+        bool fromPurchase=isBatch && current=="M51";
+        var label=isBatch?"اسم المورد":"اسم الصنف";
+        var first=TradeInput(label,lot!=null?Cell(lot,"product"):fromPurchase?trade.PurchaseName:"");
+        first.IsReadOnly=lot!=null;
+        var product=TradeInput("صنف الدفعة",fromPurchase?trade.Product:"");product.MaxLength=160;
+        bool chooseLot=!isBatch && lot==null;
+        var availableLots=StockRows("lots").Where(l=>Units(l)>0).ToArray();
+        var source=TradePicker("مصدر البيع",new[]{"بيع دون دفعة مخزنية"}.Concat(availableLots.Select(LotName)).ToArray());
+        var hint=TradeText(isBatch?"سيُضاف الوارد إلى المتاح في مخزون الفرع.":lot!=null?"المتاح من الدفعة: "+Units(lot):"بيع دون خصم مخزني. لخصم الكمية اختر دفعة.",10,false,Muted);
+        source.SelectionChanged+=(_,_)=>{
+            lot=source.SelectedIndex>0?availableLots[source.SelectedIndex-1]:null;
+            first.IsReadOnly=lot!=null;
+            first.Text=lot==null?"":Cell(lot,"product");
+            hint.Text=lot==null?"بيع دون خصم مخزني. لخصم الكمية اختر دفعة.":"المتاح من الدفعة: "+Units(lot);
         };
-        saveBtn.Click += async (_, _) =>
+        var reference=TradeInput("رقم الفاتورة",fromPurchase?trade.PurchaseRef:"");
+        reference.FlowDirection=FlowDirection.LeftToRight;
+        var quantity=TradeInput("الكمية",fromPurchase?trade.Quantity:"1");
+        var priceLabel=isBatch?"تكلفة الوحدة (ر.ي)":"سعر الوحدة (ر.ي)";
+        var price=TradeInput(priceLabel,fromPurchase?trade.Cost:"");
+        var total=TradeText("",14,true);
+        var error=TradeText("",11,true,Wine);
+        var save=SettingsAction(isBatch?"تأكيد تسجيل الدفعة":"تأكيد البيع",null,true);
+        var dlg=new Window {Owner=this,Title=isBatch?"تسجيل دفعة شراء":"إتمام البيع النقدي",Width=490,FontFamily=arabic,
+            SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var root=TradeStack(TradeText(branch.Label,12,true),
+            chooseLot?TradeStack(TradeText("مصدر البيع"),source):new Border(),TradeText(label),first,
+            isBatch?TradeStack(TradeText("رقم الفاتورة"),reference,TradeText("اسم الصنف أو رمزه"),product):new Border(),
+            Equal(TradeStack(TradeText("الكمية"),quantity),TradeStack(TradeText(priceLabel),price)),
+            total,hint,
+            error,TradeActions(save,TradeButton("إلغاء",dlg.Close)));
+        root.Margin=new Thickness(18);
+        dlg.Content=root;
+        bool Validate(out int count,out string amount)
         {
-            var stamp = liveGuard.Capture();
-            if (stamp == null) return;
-            try
+            amount="";
+            if(!int.TryParse(NormalizeDecimalInput(quantity.Text),out count) || count<1 || !TryParsePositiveAmount(price.Text,out amount)
+                || ((isBatch || lot!=null) && !System.Text.RegularExpressions.Regex.IsMatch(amount,@"^[0-9]{1,13}([.][0-9]{1,2})?$")))
+            {total.Text="الإجمالي   —";return false;}
+            total.Text="الإجمالي   "+Money(count*TradeAmount(amount));
+            return true;
+        }
+        quantity.TextChanged+=(_,_)=>Validate(out _,out _);
+        price.TextChanged+=(_,_)=>Validate(out _,out _);
+        Validate(out _,out _);
+        WriteIntent? intent=null;
+        save.Click+=async (_,_)=>{
+            if(!save.IsEnabled || !liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=branch.Id)return;
+            if(!Validate(out var count,out var amount) || first.Text.Trim()=="" || isBatch && (reference.Text.Trim()=="" || product.Text.Trim()==""))
+            {error.Text="أكمل البيانات وأدخل كمية صحيحة وقيمة موجبة بحد أقصى منزلتين عشريتين للدفعة.";return;}
+            if(isBatch && intent==null && BranchRows(liveMerchantBatches).Any(b=>Cell(b,"supplierName")==first.Text.Trim() && Cell(b,"invoiceRef")==reference.Text.Trim()))
+            {error.Text="رقم الفاتورة مستخدم لدى هذا المورد";return;}
+            if(lot!=null && count>Units(lot)){error.Text="الكمية أكبر من المتاح";return;}
+            if(fromPurchase && trade.Serials.Count>0 && (trade.Serials.Count!=count || trade.Serials.Count>500))
+            {error.Text="عدد التسلسلات يجب أن يطابق الكمية ولا يتجاوز 500.";return;}
+            var purchaseData=new JsonObject{
+                ["action"]="purchase",["product"]=product.Text.Trim(),["supplierName"]=first.Text.Trim(),["invoiceRef"]=reference.Text.Trim(),
+                ["quantity"]=count,["unitCost"]=amount};
+            if(fromPurchase && trade.Serials.Count>0)purchaseData["serials"]=System.Text.Json.JsonSerializer.SerializeToNode(trade.Serials);
+            intent??=isBatch ? WriteIntent.New("POST",["v1","merchant","inventory",branch.Id],purchaseData)
+                : lot!=null ? WriteIntent.New("POST",["v1","merchant","inventory",branch.Id],new(){
+                    ["action"]="sell",["batch"]=Cell(lot,"batch"),["quantity"]=count,["version"]=Units(lot,"version"),["unitAmount"]=amount})
+                             : CatalogIntents.CreateMerchantPos(branch.Id,first.Text,count,amount);
+            save.IsEnabled=false;
+            source.IsEnabled=false;
+            product.IsReadOnly=first.IsReadOnly=quantity.IsReadOnly=reference.IsReadOnly=price.IsReadOnly=true;
+            error.Text="جارٍ التسجيل…";
+            JsonObject saved;
+            try { saved=await SendRecorded(stamp,intent); }
+            catch(Exception ex)
             {
-                var intent = isBatch
-                    ? CatalogIntents.CreateMerchantBatch(liveSelectedBranch.Id, f1.Text, f2.Text, int.Parse(f3.Text.Trim()), f4.Text.Trim())
-                    : CatalogIntents.CreateMerchantPos(liveSelectedBranch.Id, f1.Text, int.Parse(f2.Text.Trim()), f3.Text.Trim());
-                await liveApi.SendJsonAsync(stamp.Session.Token, intent);
-                await RefreshMerchantLiveAsync();
-                dlg.Close();
+                if(!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex,stamp))return;
+                if(ex is ApiException {Status:>=400 and <500})
+                {
+                    intent=null;
+                    source.IsEnabled=true;first.IsReadOnly=lot!=null;product.IsReadOnly=quantity.IsReadOnly=reference.IsReadOnly=price.IsReadOnly=false;
+                    error.Text=((ApiException)ex).Code switch {
+                        "RETRY_PENDING"=>"توجد عملية معلقة. افتح تفاصيل المزامنة في M59.",
+                        "BUSY"=>"انتظر انتهاء العملية السابقة.",
+                        "SERIAL_EXISTS"=>"يوجد رقم تسلسلي مسجل مسبقًا.",
+                        "DUPLICATE_INVOICE"=>"رقم الفاتورة مستخدم لدى هذا المورد.",
+                        "STOCK_CHANGED" or "OUT_OF_STOCK"=>"تغير الرصيد. أغلق النافذة وحدّث المخزون.",
+                        _=>"تعذّر التسجيل. راجع المدخلات والصلاحيات."};
+                }
+                else error.Text="نتيجة الحفظ غير مؤكدة. أعد المحاولة بنفس البيانات للتحقق.";
+                save.IsEnabled=true;
+                return;
             }
-            catch (Exception ex) { ShowLiveMessage("تعذر الحفظ", ex.Message); }
+            if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=branch.Id)return;
+            if(dlg.IsVisible)dlg.Close();
+            if(fromPurchase)
+            {
+                trade.PurchaseName=trade.PurchaseRef=trade.Product=trade.Quantity=trade.Cost="";
+                trade.Serials.Clear();
+            }
+            await RefreshMerchantLiveAsync();
+            if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=branch.Id)return;
+            if(isBatch) Navigate(current is "M18" or "M19" ? "M18" : "M26");
+            else if(saved["id"]!=null && BranchRows(liveMerchantPos).Any(p=>Cell(p,"id")==Cell(saved,"id")))
+            {SelectTradeSale(Cell(saved,"id"));Navigate("M45");}
+            else ShowLiveMessage("بيع نقدي","تم التسجيل. راجع كشف الفواتير بعد التحديث.");
         };
-        ShowReferenceDialog(dlg);
+        ShowReferenceDialog(dlg,dimOwner:true);
     }
 #endif
 }

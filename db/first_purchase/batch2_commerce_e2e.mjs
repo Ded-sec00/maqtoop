@@ -107,6 +107,7 @@ async function main() {
     provider: { baseUrl: providerBaseUrl, webhookSecret },
     catalog: { enabled: true, demo },
     audit: () => {},
+    workerIntervalMs: 0,
     actors: {
       mq_demo_admin: { user: 'mq_demo_admin', password: rolePasswords.mq_demo_admin },
       mq_demo_merchant: { user: 'mq_demo_merchant', password: rolePasswords.mq_demo_merchant },
@@ -153,11 +154,17 @@ async function main() {
     await api.listen(0, '127.0.0.1');
     const base = `http://127.0.0.1:${api.server.address().port}`;
 
-    const admin = (await login(base, 'admin.b2', adminPass)).accessToken;
+    const adminSession = await login(base, 'admin.b2', adminPass);
+    const admin = adminSession.accessToken;
+    const assertSessionDuration = (session, hours) => {
+      const remaining = Date.parse(session.expiresAt) - Date.now();
+      assert.ok(Math.abs(remaining - hours * 3600000) < 60000, `Expected ${hours} hours, got ${remaining} ms`);
+    };
+    assertSessionDuration(adminSession, 8);
 
     // 1. Setup merchant, phone branch (prepaid), restaurant branch (COD enabled, Sanaa 5km), accounts, SKUs & offers
     const mRes = await callJson(base, 'POST', '/v1/admin/merchants', {
-      token: admin, key: 'k-m1', body: { name: 'متجر الريادة والمطعم' }
+      token: admin, key: 'k-m1', body: { name: 'متجر الريادة' }
     });
     assert.equal(mRes.status, 201);
     const merchantId = mRes.body.merchantId;
@@ -168,8 +175,24 @@ async function main() {
     assert.equal(bPhone.status, 201);
     const branchPhone = bPhone.body.branchId;
 
-    const bRest = await callJson(base, 'POST', `/v1/admin/merchants/${merchantId}/branches`, {
-      token: admin, key: 'k-b2', body: { name: 'مطعم السبعين', city: 'Sanaa', isRestaurant: true, deliveryMode: 'maqtoop', codEnabled: true }
+    const phoneAnnex = await callJson(base, 'POST', `/v1/admin/merchants/${merchantId}/branches`, {
+      token: admin, key: 'k-phone-annex', body: { name: 'فرع الهواتف - التحرير', city: 'Sanaa', isRestaurant: false }
+    });
+    assert.equal(phoneAnnex.status, 201);
+
+    const restaurantBranch = { name: 'مطعم السبعين', city: 'Sanaa', isRestaurant: true, deliveryMode: 'maqtoop', codEnabled: true };
+    const rejectedBranch = await callJson(base, 'POST', `/v1/admin/merchants/${merchantId}/branches`, {
+      token: admin, key: 'reject-mixed-activity', body: restaurantBranch
+    });
+    assert.equal(rejectedBranch.status, 409, JSON.stringify(rejectedBranch.body));
+    assert.equal(rejectedBranch.body.code, 'MERCHANT_ACTIVITY_MISMATCH');
+    const restaurant = await callJson(base, 'POST', '/v1/admin/merchants', {
+      token: admin, key: 'k-rest-merchant', body: { name: 'مطعم السبعين' }
+    });
+    assert.equal(restaurant.status, 201);
+    const restaurantId = restaurant.body.merchantId;
+    const bRest = await callJson(base, 'POST', `/v1/admin/merchants/${restaurantId}/branches`, {
+      token: admin, key: 'k-b2', body: restaurantBranch
     });
     assert.equal(bRest.status, 201);
     const branchRest = bRest.body.branchId;
@@ -187,6 +210,7 @@ async function main() {
 
     const accountsToCreate = [
       ['merch.b2', 'merchant', 'متجر الريادة', merchantId, 'MerchB2_Strong_2026!'],
+      ['rest.b2', 'merchant', 'مطعم السبعين', restaurantId, 'RestB2_Strong_2026!'],
       ['cust1.b2', 'customer', 'عميل أول', null, 'Cust1B2_Strong_2026!'],
       ['cust2.b2', 'customer', 'عميل ثانٍ', null, 'Cust2B2_Strong_2026!'],
       ['cour1.b2', 'courier', 'مندوب صنعاء ١', null, 'Cour1B2_Strong_2026!'],
@@ -207,8 +231,8 @@ async function main() {
       createdAcc[ln] = ac.body;
     }
 
-    for (const bid of [branchPhone, branchRest]) {
-      const gr = await callJson(base, 'POST', `/v1/admin/accounts/${createdAcc['merch.b2'].id}/branches/${bid}/grant`, {
+    for (const [account, bid] of [['merch.b2', branchPhone], ['merch.b2', phoneAnnex.body.branchId], ['rest.b2', branchRest]]) {
+      const gr = await callJson(base, 'POST', `/v1/admin/accounts/${createdAcc[account].id}/branches/${bid}/grant`, {
         token: admin, key: 'k-gr-' + bid, body: { expectedVersion: 0, reason: 'تفويض الدفعة الثانية' }
       });
       assert.equal(gr.status, 200);
@@ -238,7 +262,31 @@ async function main() {
       token: admin, key: 'k-off2', body: { branchId: branchRest, skuId: skuRest, onHand: 5, supplyAmount: '4500', commissionRate: '0.10' }
     })).body.offerId;
 
-    const merchToken = (await login(base, 'merch.b2', 'MerchB2_Strong_2026!')).accessToken;
+    const merchantSession = await login(base, 'merch.b2', 'MerchB2_Strong_2026!');
+    const merchToken = merchantSession.accessToken;
+    assertSessionDuration(merchantSession, 10);
+    const restToken = (await login(base, 'rest.b2', 'RestB2_Strong_2026!')).accessToken;
+    const branchesFor = (token) => callJson(base, 'GET', '/v1/merchant/catalog/branches', { token });
+    const storeBranches = await branchesFor(merchToken);
+    assert.equal(storeBranches.status, 200);
+    assert.deepEqual(new Set(storeBranches.body.items.map(branch => branch.branchId)), new Set([branchPhone, phoneAnnex.body.branchId]));
+    const restaurantBranches = await branchesFor(restToken);
+    assert.equal(restaurantBranches.status, 200);
+    assert.deepEqual(restaurantBranches.body.items.map(branch => branch.branchId), [branchRest]);
+    const invalidGrant = await callJson(base, 'POST', `/v1/admin/accounts/${createdAcc['merch.b2'].id}/branches/${branchRest}/grant`, {
+      token: admin, key: 'reject-foreign-branch', body: { expectedVersion: 0, reason: 'test cross-activity grant' }
+    });
+    assert.equal(invalidGrant.status, 403);
+    const merchantMe = (token) => callJson(base, 'GET', '/v1/auth/me', { token });
+    const expirySession = await login(base, 'merch.b2', 'MerchB2_Strong_2026!');
+    const expiryHash = createHash('sha256').update(expirySession.accessToken).digest('hex');
+    await db.query("update purchase_api.http_session set expires_at = clock_timestamp() - interval '1 second' where token_hash = $1", [expiryHash]);
+    assert.equal((await merchantMe(expirySession.accessToken)).status, 401);
+    const logoutSession = await login(base, 'merch.b2', 'MerchB2_Strong_2026!');
+    assert.equal((await merchantMe(logoutSession.accessToken)).status, 200);
+    const logout = await callJson(base, 'POST', '/v1/auth/logout', { token: logoutSession.accessToken, body: {} });
+    assert.equal(logout.status, 200, JSON.stringify(logout.body));
+    assert.equal((await merchantMe(logoutSession.accessToken)).status, 401);
     const cust1Token = (await login(base, 'cust1.b2', 'Cust1B2_Strong_2026!')).accessToken;
     const cust2Token = (await login(base, 'cust2.b2', 'Cust2B2_Strong_2026!')).accessToken;
     const cour1Token = (await login(base, 'cour1.b2', 'Cour1B2_Strong_2026!')).accessToken;
@@ -324,6 +372,7 @@ async function main() {
     try {
       await normalApi.listen(0, '127.0.0.1');
       const normalBase = `http://127.0.0.1:${normalApi.server.address().port}`;
+      assert.equal((await callJson(normalBase,'GET','/v1/merchant/operations/'+branchPhone,{token:merchToken})).status,404);
       const publishRoute = `/v1/admin/catalog/submissions/${dp.id}/publish`;
       const body = { expectedVersion: dp.version, expectedRevision: dp.revision };
       assert.equal((await callJson(normalBase, 'POST', publishRoute, { token: admin, key: 'normal-publish', body })).status, 409);
@@ -339,7 +388,7 @@ async function main() {
 
     // Publish Restaurant item too
     let dr = (await callJson(base, 'POST', '/v1/merchant/catalog/submissions', {
-      token: merchToken, key: 'k-dr1',
+      token: restToken, key: 'k-dr1',
       body: {
         branchId: branchRest, category: 'phone', condition: 'new', currency: 'YER',
         brand: 'مطعم السبعين', model: 'مندي لحم', color: 'ساخن',
@@ -353,10 +402,10 @@ async function main() {
         }],
       },
     })).body;
-    dr = (await callJson(base, 'POST', `/v1/merchant/catalog/submissions/${dr.id}/submit`, { token: merchToken, key: 'k-dr-sub', body: { expectedVersion: dr.version } })).body;
+    dr = (await callJson(base, 'POST', `/v1/merchant/catalog/submissions/${dr.id}/submit`, { token: restToken, key: 'k-dr-sub', body: { expectedVersion: dr.version } })).body;
     dr = (await callJson(base, 'POST', `/v1/admin/catalog/submissions/${dr.id}/product-link`, { token: admin, key: 'k-dr-lnk', body: { expectedVersion: dr.version, expectedRevision: dr.revision, skuId: skuRest } })).body;
     dr = (await callJson(base, 'POST', `/v1/admin/catalog/submissions/${dr.id}/warranty-approvals`, { token: admin, key: 'k-dr-wa', body: { expectedVersion: dr.version, expectedRevision: dr.revision, optionIndex: 0, saleAmount: '5000', agreementRef: 'AGR-REST-01' } })).body;
-    dr = (await callJson(base, 'POST', `/v1/admin/catalog/submissions/${dr.id}/warranty-commitments`, { token: admin, key: 'k-dr-wc', body: { expectedVersion: dr.version, expectedRevision: dr.revision, optionIndex: 0, offerId: offerRest, merchantId, agreementRef: 'AGR-REST-01' } })).body;
+    dr = (await callJson(base, 'POST', `/v1/admin/catalog/submissions/${dr.id}/warranty-commitments`, { token: admin, key: 'k-dr-wc', body: { expectedVersion: dr.version, expectedRevision: dr.revision, optionIndex: 0, offerId: offerRest, merchantId: restaurantId, agreementRef: 'AGR-REST-01' } })).body;
     dr = (await callJson(base, 'POST', `/v1/admin/catalog/submissions/${dr.id}/publish`, { token: admin, key: 'k-dr-pub', body: { expectedVersion: dr.version, expectedRevision: dr.revision } })).body;
     assert.equal(dr.published, true);
 
@@ -627,6 +676,54 @@ async function main() {
     const mOrders = await callJson(base, 'GET', '/v1/merchant/orders', { token: merchToken });
     assert.equal(mOrders.body.items[0].payable, '199500.00');
 
+    const workspacePath = '/v1/merchant/workspace/' + branchPhone;
+    const workspace = (section, method = 'GET', body, key) =>
+      callJson(base, method, workspacePath + '/' + section, { token: merchToken, key, body });
+    assert.equal((await workspace('settings')).body.version, 0);
+    const integration = { systemName: 'Review system', apiUrl: 'https://example.test/api', version: 0 };
+    const saved = await workspace('settings', 'POST', integration, 'workspace-save');
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal(saved.body.version, 1);
+    assert.equal((await workspace('settings', 'POST', integration, 'workspace-retry')).body.version, 1);
+    assert.equal((await workspace('settings', 'POST', { ...integration, systemName: 'Stale edit' }, 'workspace-stale')).status, 409);
+    const document = { name: 'integration-fixture.pdf', content: Buffer.from('%PDF-1.4\n%%EOF\n').toString('base64') };
+    const uploaded = await workspace('documents', 'POST', document, 'workspace-doc');
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    assert.equal((await workspace('documents', 'POST', document, 'workspace-doc-retry')).body.id, uploaded.body.id);
+    assert.equal((await workspace('documents')).body.items[0].id, uploaded.body.id);
+    const employees = await workspace('employees');
+    assert.equal(employees.status, 200, JSON.stringify(employees.body));
+    assert.ok(employees.body.items.some(row => row.loginName === 'merch.b2' && row.isCurrent && row.active));
+    for (const section of ['settings', 'employees', 'documents/' + uploaded.body.id]) {
+      const otherPath = '/v1/merchant/workspace/' + secondaryBranch.body.branchId + '/' + section;
+      assert.equal((await callJson(base, 'GET', otherPath, { token: merchToken })).status, 403);
+      assert.equal((await callJson(base, 'GET', workspacePath + '/' + section, { token: cust1Token })).status, 403);
+    }
+
+    const noticePath = '/v1/merchant/notifications';
+    const paidNotice = 'paid:' + winner.q;
+    const notices = await callJson(base, 'GET', noticePath, { token: merchToken });
+    assert.equal(notices.status, 200);
+    for (const key of [paidNotice, 'pickup:' + winner.q, 'delivered:' + winner.q])
+      assert.equal(notices.body.items.filter(item => item.id === key).length, 1);
+    assert.ok(notices.body.items.every(item => !('customerId' in item) && !('proof' in item)));
+    assert.equal((await callJson(base, 'GET', noticePath, { token: cust1Token })).status, 403);
+    const markNotice = (token, id, key) => callJson(base, 'POST', noticePath + '/read', { token, key, body: { id } });
+    assert.equal((await markNotice(merchToken, paidNotice, 'mark-notice')).status, 200);
+    assert.equal((await markNotice(merchToken, paidNotice, 'mark-notice-again')).status, 200);
+    const unread = await callJson(base, 'GET', noticePath + '?unread=1', { token: merchToken });
+    assert.equal(unread.body.unreadCount, notices.body.unreadCount - 1);
+    assert.ok(unread.body.items.every(item => item.id !== paidNotice && !item.read));
+    await db.query(`update purchase_api.principal_branch set active = false where branch_id = $1`, [branchPhone]);
+    try {
+      const revoked = await callJson(base, 'GET', noticePath, { token: merchToken });
+      assert.equal(revoked.status, 200);
+      assert.ok(revoked.body.items.every(item => item.branchId !== branchPhone));
+      assert.equal((await markNotice(merchToken, paidNotice, 'revoked-notice')).status, 404);
+    } finally {
+      await db.query(`update purchase_api.principal_branch set active = true where branch_id = $1`, [branchPhone]);
+    }
+
     const tipRes = await callJson(base, 'POST', `/v1/orders/${winner.q}/tips`, {
       token: winner.tok, key: 'k-tip1', body: { amountYer: '1000' }
     });
@@ -718,7 +815,7 @@ async function main() {
     // POS cannot sell a unit held by online checkout, even with another idempotency key.
     const reserved = await localWrite(`/v1/quotes/${nextId}/checkout`, cust1Token, 'local-checkout');
     assert.equal(reserved.status, 200);
-    const heldSale = await localWrite('/v1/merchant/pos', merchToken, 'local-held-pos', posBody);
+    const heldSale = await localWrite('/v1/merchant/pos', restToken, 'local-held-pos', posBody);
     assert.equal(heldSale.status, 409);
     assert.equal(heldSale.body.code, 'OUT_OF_STOCK');
     const attemptLocal = await localWrite(`/v1/checkouts/${nextId}/payment-attempts`, cust1Token, 'local-payment');
@@ -727,8 +824,8 @@ async function main() {
     await db.query('update purchase.hold set expires = clock_timestamp() - interval \'1 minute\' where quote_id = $1', [nextId]);
     await localApi.runWorkerOnce();
     const [firstCashSale, repeatedCashSale] = await Promise.all([
-      localWrite('/v1/merchant/pos', merchToken, 'local-last-unit', posBody),
-      localWrite('/v1/merchant/pos', merchToken, 'local-last-unit', posBody)
+      localWrite('/v1/merchant/pos', restToken, 'local-last-unit', posBody),
+      localWrite('/v1/merchant/pos', restToken, 'local-last-unit', posBody)
     ]);
     assert.equal(firstCashSale.status, 201, JSON.stringify(firstCashSale.body));
     assert.deepEqual(firstCashSale.body, repeatedCashSale.body);
@@ -758,7 +855,7 @@ async function main() {
     assert.equal(raceQuote.status, 201);
     const [checkoutRace, cashRace] = await Promise.all([
       localWrite(`/v1/quotes/${raceQuote.body.quoteId}/checkout`, cust1Token, 'cash-vs-online-checkout'),
-      localWrite('/v1/merchant/pos', merchToken, 'cash-vs-online-pos', posBody)
+      localWrite('/v1/merchant/pos', restToken, 'cash-vs-online-pos', posBody)
     ]);
     assert.ok(
       (checkoutRace.status === 200 && cashRace.status === 409) ||
@@ -790,10 +887,158 @@ async function main() {
     const ordAdminAfter = await callJson(baseAfter, 'GET', '/v1/admin/orders', { token: adminAfter });
     assert.equal(ordAdminAfter.status, 200);
     assert.equal(ordAdminAfter.body.items.length, 2);
+    const merchantAfter = (await login(baseAfter, 'merch.b2', 'MerchB2_Strong_2026!')).accessToken;
+    const merchantServer=createApi({...makeApiConfig(false),merchantOperations:true});
+    try {
+      await merchantServer.listen(0,'127.0.0.1');
+      const host='http://127.0.0.1:'+merchantServer.server.address().port;
+      for(const resource of ['inventory/'+branchPhone,'operations/'+branchPhone,'orders','pos','batches','notifications']){
+        const res=await callJson(host,'GET','/v1/merchant/'+resource,{token:merchantAfter});
+        assert.equal(res.status,200,resource);
+      }
+      assert.equal((await callJson(host,'GET','/v1/admin/orders',{token:adminAfter})).status,404);
+      assert.equal((await callJson(host,'POST','/v1/merchant/pos',{token:merchantAfter,key:'bad-pos',body:{skuId:'123'}})).status,400);
+      assert.equal((await callJson(host,'GET','/v1/merchant/inventory/'+branchRest,{token:merchantAfter})).status,403);
+      assert.equal((await callJson(host,'POST','/v1/admin/catalog/submissions/'+dp.id+'/publish',
+        {token:adminAfter,key:'restricted-publish',body:{expectedVersion:dp.version,expectedRevision:dp.revision}})).status,409);
+    } finally {await merchantServer.close();}
+    // Branch inventory through HTTP as the merchant, verified against PostgreSQL.
+    {
+      const a = branchPhone, b = phoneAnnex.body.branchId;
+      const pathFor = branch => '/v1/merchant/inventory/' + branch;
+      const read = branch => callJson(baseAfter,'GET',pathFor(branch),{token:merchantAfter});
+      const post = (branch,key,body) => callJson(baseAfter,'POST',pathFor(branch),{token:merchantAfter,key,body});
+      const ok = async promise => {
+        const response = await promise;
+        assert.equal(response.status,201,JSON.stringify(response.body));
+        return response.body;
+      };
+      assert.equal((await read(branchRest)).status,403);
+      const feed = async resource => {
+        const res=await callJson(baseAfter,'GET','/v1/merchant/'+resource,{token:merchantAfter});
+        assert.equal(res.status,200);
+        return res.body.items;
+      };
+      const old=(await feed('batches')).find(row=>row.invoiceRef==='INV-B2-1');
+      const assign={action:'assign',batch:old.id,product:'دفعة سابقة'};
+      assert.equal((await post(b,'wrong-lot',assign)).status,403);
+      await ok(post(a,'link-lot',assign));
+      assert.equal((await post(a,'relink-lot',assign)).status,409);
+      const initial = {action:'purchase',product:'حامل مكتبي',supplierName:'مورد التجربة',invoiceRef:'QA-23',quantity:5,unitCost:'125.50'};
+      const {batch} = await ok(post(a,'purchase23',initial));
+      assert.equal((await ok(post(a,'purchase23',initial))).batch,batch);
+      assert.equal((await post(a,'purchase23',{...initial,quantity:8})).status,409);
+      assert.equal((await post(a,'duplicate23',initial)).status,409);
+      const lot = async branch => (await read(branch)).body.lots.find(row=>row.batch===batch);
+      const move = {action:'send',batch,quantity:5,version:1,destination:b,reason:'تجهيز الفرع'};
+      assert.equal((await post(a,'tenant23',{...move,destination:branchRest})).status,403);
+      assert.equal((await post(a,'over23',{...move,quantity:6})).status,409);
+      const race = await Promise.all([post(a,'move1',move),post(a,'move2',move)]);
+      assert.deepEqual(race.map(x=>x.status).sort(),[201,409]);
+      const request = race.find(x=>x.status===201).body.id;
+      assert.equal((await lot(a)).quantity,0);
+      assert.equal(await lot(b),undefined);
+      const receive = {action:'receive',request,reason:'استلام كامل'};
+      assert.equal((await post(a,'wrong23',receive)).status,403);
+      await ok(post(b,'receive23',receive));
+      await ok(post(b,'receive23',receive));
+      assert.equal((await post(b,'again23',receive)).status,409);
+      assert.equal((await lot(b)).quantity,5);
+      const count = {action:'count',batch,quantity:4,version:1,reason:'عجز'};
+      const first = await ok(post(b,'count23',count));
+      assert.equal((await post(b,'dupCount23',count)).status,409);
+      assert.equal((await lot(b)).quantity,5);
+      const approve = {action:'approve',request:first.id,reason:'تم التحقق'};
+      await ok(post(b,'approve23',approve));
+      assert.equal((await lot(b)).quantity,4);
+      const pending = await ok(post(b,'countStale',{...count,version:2,quantity:7}));
+      for (const action of ['cancel','reject']) {
+        const {id} = await ok(post(b,'return-'+action,{...move,destination:a,version:(await lot(b)).version,quantity:1}));
+        await ok(post(action==='cancel'?b:a,'decide-'+action,{action,request:id,reason:'إرجاع'}));
+        assert.equal((await lot(b)).quantity,4);
+      }
+      assert.equal((await post(b,'stale23',{...approve,request:pending.id})).status,409);
+      await ok(post(b,'dismiss23',{...approve,action:'dismiss',request:pending.id}));
+      const surplus = await ok(post(b,'countUp',{...count,version:(await lot(b)).version,quantity:6}));
+      await ok(post(b,'approveUp',{...approve,request:surplus.id}));
+      const sale = {action:'sell',batch,version:(await lot(b)).version,quantity:6,unitAmount:'160'};
+      const sold = await Promise.all([post(b,'sale23a',sale),post(b,'sale23b',sale)]);
+      assert.deepEqual(sold.map(x=>x.status).sort(),[201,409]);
+      assert.equal((await lot(b)).quantity,0);
+      assert.equal((await feed('pos')).filter(row=>row.title===initial.product && row.branchId===b).length,1);
+      assert.equal((await feed('batches')).filter(row=>row.id===batch).length,1);
+      const ops = (branch,key,body) => callJson(baseAfter,key?'POST':'GET','/v1/merchant/operations/'+branch,{token:merchantAfter,key,body});
+      const snapshot=async()=>{const r=await ops(a);assert.equal(r.status,200,JSON.stringify(r.body));return r.body;};
+      assert.equal((await ops(branchRest)).status,403);
+      const serialized={...initial,quantity:2,invoiceRef:'QA-SERIAL',serials:['TEST0001','TEST0002']};
+      await ok(post(a,'serial-1',serialized));await ok(post(a,'serial-1',serialized));
+      assert.equal((await post(a,'serial-2',{...serialized,invoiceRef:'QA-SERIAL2'})).status,409);
+      assert.equal((await feed('batches')).some(x=>x.invoiceRef==='QA-SERIAL2'),false);
+      assert.equal((await snapshot()).serials.length,2);
+      const opening={action:'open',amount:'20000'};
+      const opened=await ok(ops(a,'shift-start',opening));
+      await ok(ops(a,'shift-start',opening));
+      assert.equal((await ops(a,'shift-again',opening)).status,409);
+      const counterSale=await ok(post(a,'counter',{action:'sell',batch:old.id,version:1,quantity:2,unitAmount:'1250'}));
+      const shift=(await snapshot()).shifts[0];
+      assert.equal(shift.id,opened.id);
+      assert.equal(Number(shift.expected),22500);
+      const close={action:'close',shift:opened.id,expected:'22500',counts:{1000:22,500:0,250:0,200:0,100:0,50:0,20:0,10:0},note:''};
+      assert.equal((await ops(a,'stale-close',{...close,expected:'20000'})).status,409);
+      assert.equal((await ops(a,'no-note',close)).status,409);
+      await ok(ops(a,'end',{...close,note:'عجز موثق'}));
+      assert.equal((await snapshot()).shifts[0].counted,'22000');
+      const ret={action:'return',batch:old.id,version:2,quantity:2,reason:'تالف'};
+      await ok(ops(a,'ret',ret));await ok(ops(a,'ret',ret));
+      assert.equal((await read(a)).body.lots.find(l=>l.batch===old.id).quantity,6);
+      assert.equal((await ops(a,'ret2',ret)).status,409);
+      const item={action:'exchange',invoice:counterSale.id,quantity:2,issue:'اختبار',route:'replacement',condition:'inspection',serial:''};
+      assert.equal((await ops(b,'bad-case',item)).status,403);
+      await ok(ops(a,'exchange',item));
+      assert.equal((await ops(a,'dup-case',item)).status,409);
+      const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Aden'}).format(new Date());
+      await ok(ops(a,'claim',{action:'claim',invoice:counterSale.id,issue:'اختبار',serial:'SERIAL009',route:'فحص',date:today}));
+      await ok(ops(a,'customer',{action:'customer',name:'عميل اختبار',phone:'',note:''}));
+      await ok(ops(a,'supplier',{action:'supplier',name:'مورد اختبار',phone:'770000000',note:'',contact:'',address:'',city:'',terms:'نقدي'}));
+      const draft={action:'offer',name:'عرض',product:'صنف اختبار',price:'10.50',start:today,end:today,channel:'مقطوب',sponsor:'المتجر'};
+      await ok(ops(a,'promo',draft));
+      assert.equal((await ops(a,'overlap',draft)).status,409);
+      assert.equal((await ops(b)).body.records.length,0);
+      const funds=(await snapshot()).funds;
+      assert.equal(Number(funds.available),199500);
+      const payout={action:'withdraw',beneficiary:'مرجع مستفيد اختبار',amount:'150000'};
+      const requests=await Promise.all([ops(a,'request-a',payout),ops(a,'request-b',payout)]);
+      assert.deepEqual(requests.map(x=>x.status).sort(),[201,409]);
+      assert.equal(Number((await snapshot()).funds.available),49500);
+      await ok(ops(a,'cancel-reserve',{action:'cancel-withdraw',request:requests.find(x=>x.status===201).body.id}));
+      assert.equal(Number((await snapshot()).funds.available),199500);
+      const verify = new Client({host:'127.0.0.1',port:pgPort,database:'maqtoop_b2',user:'maq_owner',password:ownerPassword});
+      await verify.connect();
+      try {
+        const events = await verify.query('select sum(delta)::int as total, count(*)::int as entries from catalog.stock_event where batch=$1',[batch]);
+        assert.deepEqual(events.rows[0],{total:0,entries:10});
+      } finally { await verify.end(); }
+    }
+    const storedSettings = await callJson(baseAfter, 'GET', workspacePath + '/settings', { token: merchantAfter });
+    assert.equal(storedSettings.body.systemName, integration.systemName);
+    const storedDocument = await callJson(baseAfter, 'GET', workspacePath + '/documents/' + uploaded.body.id, { token: merchantAfter });
+    assert.equal(storedDocument.status, 200);
+    assert.deepEqual(Buffer.from(storedDocument.body.content, 'base64'), Buffer.from(document.content, 'base64'));
+    const noticesAfter = await callJson(baseAfter, 'GET', noticePath, { token: merchantAfter });
+    assert.equal(noticesAfter.status, 200);
+    assert.equal(noticesAfter.body.items.find(item => item.id === paidNotice)?.read, true);
+    const restaurantAfter = (await login(baseAfter, 'rest.b2', 'RestB2_Strong_2026!')).accessToken;
+    const restaurantNotices = await callJson(baseAfter, 'GET', noticePath, { token: restaurantAfter });
+    assert.equal(restaurantNotices.status, 200);
+    assert.ok(restaurantNotices.body.items.some(item => item.id === 'cod:' + qRest.body.quoteId));
+    assert.ok(noticesAfter.body.items.every(item => item.branchId !== branchRest));
 
     console.log(JSON.stringify({
       ok: true,
       migrationsApplied: mig.applied.length,
+      shiftsReturnsContactsClaimsAndReserves: true,
+      inventoryTransferCountSaleAndReplay: true,
+      merchantActivityIsolationVerified: true,
       raceProtected: true,
       lateReceiptReplayedOnce: true,
       verifiedTermsAfterRepublication: true,
@@ -803,6 +1048,7 @@ async function main() {
       courierHandoffAndCustodyVerified: true,
       doubleEntryBalanced: true,
       restartPersistenceVerified: true,
+      merchantNotificationReadScopeAndPersistence: true,
       localSharedStockAndPosReplay: true,
       localDelayedPaymentAndRefundReplay: true,
       localCodRemittanceReplay: true,
