@@ -206,31 +206,35 @@ public sealed partial class InterfaceWindow : Window
         var originalHeight = Height;
         try
         {
-            Width = 850;
             Height = 640;
-            UpdateLayout();
-            var content = (FrameworkElement)Content;
-            var width = (int)content.ActualWidth;
-            var height = (int)content.ActualHeight;
-            var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(content);
-            Directory.CreateDirectory(output);
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using (var file = File.Create(System.IO.Path.Combine(output, "sidebar-tall-window.png")))
-                encoder.Save(file);
-
-            var sampleX = (int)(width * 0.92);
-            var start = (int)(width * referenceViewport.Height / referenceViewport.Width) - 3;
-            var sampleHeight = height - start - 2;
-            var pixels = new byte[4 * sampleHeight];
-            bitmap.CopyPixels(new Int32Rect(sampleX, start, 1, sampleHeight), pixels, 4, 0);
-            for (var i = 0; i < pixels.Length; i += 4)
+            foreach (var testWidth in new[] { 850, 846, 847, 848, 849, 851, 852, 853, 854 })
             {
-                // The Viewbox can composite an edge at a fractional pixel.
-                if (Math.Abs(pixels[i] - 42) > 1 || Math.Abs(pixels[i + 1] - 33) > 1 ||
-                    Math.Abs(pixels[i + 2] - 32) > 1 || pixels[i + 3] != 255)
-                    throw new InvalidOperationException($"Sidebar seam at y={start + i / 4}: #{pixels[i + 2]:X2}{pixels[i + 1]:X2}{pixels[i]:X2}");
+                Width = testWidth;
+                UpdateLayout();
+                var content = (FrameworkElement)Content;
+                var width = (int)content.ActualWidth;
+                var height = (int)content.ActualHeight;
+                var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                bitmap.Render(content);
+                Directory.CreateDirectory(output);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                if (testWidth == 850)
+                    using (var file = File.Create(System.IO.Path.Combine(output, "sidebar-tall-window.png")))
+                        encoder.Save(file);
+
+                var sampleX = (int)(width * 0.92);
+                var start = (int)(width * referenceViewport.Height / referenceViewport.Width) - 3;
+                var sampleHeight = height - start - 2;
+                var pixels = new byte[4 * sampleHeight];
+                bitmap.CopyPixels(new Int32Rect(sampleX, start, 1, sampleHeight), pixels, 4, 0);
+                for (var i = 0; i < pixels.Length; i += 4)
+                {
+                    // The Viewbox can composite an edge at a fractional pixel.
+                    if (Math.Abs(pixels[i] - 42) > 1 || Math.Abs(pixels[i + 1] - 33) > 1 ||
+                        Math.Abs(pixels[i + 2] - 32) > 1 || pixels[i + 3] != 255)
+                        throw new InvalidOperationException($"Sidebar seam at y={start + i / 4}: #{pixels[i + 2]:X2}{pixels[i + 1]:X2}{pixels[i]:X2}");
+                }
             }
         }
         finally
@@ -348,6 +352,11 @@ public sealed partial class InterfaceWindow : Window
         switch(n.GetProperty("type").GetString())
         {
             case "rect":
+                // Keep the page background out of the rail. At fractional Viewbox scales
+                // two separately antialiased bottom edges otherwise reveal a light seam.
+                if (b[0] == 1 && b[1] == 31 && b[2] == ReferenceWidth - 2 &&
+                    b[3] == canvas.Height - 32 && Text(n,"color") == "rgb(246, 246, 249)")
+                    b[2] = SidebarStart - b[0];
                 var fill = liveMode && role == "merchant" && current == "M16" && b[0] == 1 && b[1] == 31 ? "#F8F9FB" : Text(n,"color");
 #if !ADMIN
                 if (current == MerchantNoticesScreen && b[0] == 949 && b[1] is >= 423 and < 424)
