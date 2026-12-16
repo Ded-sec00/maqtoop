@@ -44,6 +44,19 @@ export async function provisionRoles(db, database, passwords, { localDemo = fals
       'local_pos_read(text,text)', 'local_pos_sell(jsonb,text,text,text)'
     );
   }
+  if ((await db.query("select to_regprocedure('purchase_api.merchant_notices(text,boolean,text)') as notices")).rows[0].notices) {
+    specs.find(([login]) => login === 'mq_demo_merchant')[2].push(
+      'merchant_notices(text,boolean,text)', 'mark_merchant_notices(text,text)'
+    );
+  }
+  if ((await db.query("select to_regprocedure('purchase_api.merchant_operations(bigint,jsonb,text,text)') as ops")).rows[0].ops)
+    specs.find(([login]) => login === 'mq_demo_merchant')[2].push('merchant_operations(bigint,jsonb,text,text)', 'register_purchase(bigint,jsonb,text,text)');
+  if ((await db.query("select to_regprocedure('purchase_api.inventory(bigint,jsonb,text,text)') as inventory")).rows[0].inventory) {
+    specs.find(([login]) => login === 'mq_demo_merchant')[2].push('inventory(bigint,jsonb,text,text)', 'branch_feed(text,text)');
+  }
+  if ((await db.query("select to_regprocedure('purchase_api.merchant_workspace(text,bigint,jsonb,text)') as workspace")).rows[0].workspace) {
+    specs.find(([login]) => login === 'mq_demo_merchant')[2].push('merchant_workspace(text,bigint,jsonb,text)');
+  }
 
   // Placeholder IDs exist strictly so pool rows satisfy principal check constraints;
   // dynamic accounts use their own principal row with pool_login pointing to these pools.

@@ -42,17 +42,33 @@ public sealed class ApiException(int? status, string code, string message) : Exc
 
 public sealed class WriteIntent
 {
-    private WriteIntent(string method, string[] segments, string body)
-    { Method = method; Segments = Array.AsReadOnly((string[])segments.Clone()); Body = body; Key = Guid.NewGuid().ToString(); }
+    private WriteIntent(string method, string[] segments, string body,string? key=null)
+    { Method = method; Segments = Array.AsReadOnly((string[])segments.Clone()); Body = body; Key = key ?? Guid.NewGuid().ToString(); }
     public string Method { get; }
     public IReadOnlyList<string> Segments { get; }
     public string Body { get; }
     public string Key { get; }
+    public static WriteIntent ResumeMerchant(string resource,string branch,string body,string key)
+    {
+        if(!Guid.TryParseExact(key,"D",out _) || resource is not ("pos" or "inventory" or "operations")
+            || !long.TryParse(branch,out var id) || id<=0 || JsonNode.Parse(body) is not JsonObject data ||
+            (resource=="pos" && data["branchId"]?.ToString()!=branch))
+            throw new ArgumentException("Invalid merchant intent");
+        return new("POST",resource=="pos"?["v1","merchant","pos"]:["v1","merchant",resource,branch],body,key);
+    }
+    internal static WriteIntent Imported(string[] path,JsonObject data)
+    {
+        var json=data.ToJsonString();
+        var digest=System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json));
+        return new("POST",path,json,"xlsx-"+Convert.ToHexString(digest));
+    }
     public static WriteIntent New(string method, string[] segments, JsonObject body) => new(method, segments, body.ToJsonString());
 }
 public static class CatalogIntents
 {
     private static string[] Path(params string[] rest) => ["v1", "merchant", "catalog", "submissions", ..rest];
+    public static WriteIntent ImportDraft(string branchId,JsonObject content)
+    {var body=(JsonObject)content.DeepClone();body["branchId"]=branchId;return WriteIntent.Imported(Path(),body);}
     public static WriteIntent CreateDraft(string branchId, JsonObject content)
     { var body = (JsonObject)content.DeepClone(); body["branchId"] = branchId; return WriteIntent.New("POST", Path(), body); }
     public static WriteIntent UpdateDraft(string id, int version, JsonObject content)

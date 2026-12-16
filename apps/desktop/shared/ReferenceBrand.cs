@@ -29,9 +29,17 @@ public sealed partial class InterfaceWindow
     {
         var root=new DockPanel {Margin=new Thickness(16),FlowDirection=FlowDirection.RightToLeft};
         var search=new TextBox {Margin=new Thickness(0,0,0,10),Padding=new Thickness(8),ToolTip="بحث في فهرس المراجعة"};DockPanel.SetDock(search,Dock.Top);root.Children.Add(search);
-        var list=new ListBox {DisplayMemberPath="Title",ItemsSource=screens.Select(s=>new ScreenOption(Text(s,"id"),Text(s,"title"))).ToList()};root.Children.Add(list);
-        search.TextChanged+=(_,_)=>list.ItemsSource=screens.Where(s=>(Text(s,"id")+" "+Text(s,"title")).Contains(search.Text,StringComparison.OrdinalIgnoreCase)).Select(s=>new ScreenOption(Text(s,"id"),Text(s,"title"))).ToList();
-        var dialog=new Window {Owner=this,Title="فهرس المراجعة — بيانات محلية",Content=root,Width=540,Height=600,FontFamily=arabic,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var options=screens.Select(s=>new ScreenOption(Text(s,"id"),Text(s,"title"))).ToList();
+#if !ADMIN
+        if(liveMode)
+        {
+            options.Add(new ScreenOption(MerchantNoticesScreen,"الإشعارات"));
+            options.AddRange(TradeTitles.Select((title,i)=>new ScreenOption($"M{i+43}",title)));
+        }
+#endif
+        var list=new ListBox {DisplayMemberPath="Title",ItemsSource=options};root.Children.Add(list);
+        search.TextChanged+=(_,_)=>list.ItemsSource=options.Where(item=>item.Title.Contains(search.Text,StringComparison.OrdinalIgnoreCase)).ToList();
+        var dialog=new Window {Owner=this,Title=liveMode?"فهرس الواجهات":"فهرس المراجعة — بيانات محلية",Content=root,Width=540,Height=600,FontFamily=arabic,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         list.SelectionChanged+=(_,_)=>{if(list.SelectedItem is ScreenOption item){dialog.Close();Navigate(item.Id);}};
         ShowReferenceDialog(dialog);
     }

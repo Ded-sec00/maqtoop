@@ -61,6 +61,8 @@ public sealed partial class InterfaceWindow
         public Border? EmptyBanner {get;set;}
         public TextBlock? PageLabel {get;set;}
         public string PageSummary {get;set;} = "";
+        public int FilteredCount {get;set;}
+        public Action? AfterFilter {get;set;}
     }
     readonly Dictionary<string,List<TableState>> referenceTables = new();
     readonly List<Rect> activeTableBounds = new();
@@ -116,6 +118,10 @@ public sealed partial class InterfaceWindow
 #if ADMIN
                         "A08" => ["الصنف", "التاجر", "سعر التوريد (ر.ي)", "حالة المراجعة", "الفرع والنسخة", "حالة النشر"],
 #else
+                        "M17" => ["الصنف","الكمية","سعر الوحدة","الإجمالي","التاريخ والوقت"],
+                        "M18" or "M26" => ["المورد","رقم الفاتورة","الكمية الواردة","تكلفة الوحدة","إجمالي الدفعة","تاريخ التسجيل"],
+                        "M24" => ["المرجع","الصنف","النوع","القيمة (ر.ي)","الحالة","التاريخ"],
+                        "M31" => ["الطلب","المنتج","السعر","المستحق","الدفع","الحالة"],
                         "M20" => ["المنتج", "المسودة", "الكمية", "سعر التوريد (ر.ي)", "الحالة", "النسخة"],
 #endif
                         _ => columns
@@ -266,11 +272,7 @@ public sealed partial class InterfaceWindow
 #if ADMIN
                 OnAdminRowActionLive(row,"راجع");
 #else
-                if(current=="M20")
-                {
-                    var idx=state.All.IndexOf(row);
-                    if(idx>=0 && idx<liveMerchantDrafts.Count) _=OpenMerchantDraftLiveAsync(liveMerchantDrafts[idx].Id);
-                }
+                if(current=="M20") OpenRegisterRow(state,row);
 #endif
             };
             grid.Sorting+=(_,e)=>{
@@ -285,7 +287,7 @@ public sealed partial class InterfaceWindow
 #if ADMIN
                 else OpenReferenceRow(state,row);
 #else
-                else OpenMerchantRow(state,row);
+                else if (!liveMode || current!="M20") OpenMerchantRow(state,row);
 #endif
             };
             Canvas.SetLeft(grid,bounds.X);Canvas.SetTop(grid,bounds.Y);canvas.Children.Add(grid);state.Grid=grid;

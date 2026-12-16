@@ -55,6 +55,18 @@ public sealed partial class InterfaceWindow
         var action=JsonSerializer.SerializeToElement(new{label="إجراءات بصلاحية خاصة",behavior="inspect"});
         if(!HandleAdminAction(action)||current!="A05")throw new InvalidOperationException("Internal-order entry action failed");
 #else
+        var phoneFile=Path.Combine(output,"merchant-import.xlsx");
+        var row=new[]{"جهاز اختبار","ماركة","موديل","أبيض","١٢٨","٨","150.25","2","وصف الصنف"};
+        WriteDesktopSheet(phoneFile,new DesktopSheet(ImportColumns,new(){row}));
+        var phoneSheet=ReadDesktopXlsx(phoneFile,ImportColumns.Length);
+        if(!phoneSheet.Columns.SequenceEqual(ImportColumns) || !phoneSheet.Rows.Single().SequenceEqual(row))
+            throw new InvalidOperationException("Merchant phone import columns changed");
+        var phone=ImportProduct(phoneSheet.Rows[0]);
+        if(phone["storageGb"]!.GetValue<int>()!=128 || phone["initialQuantity"]!.GetValue<int>()!=2)
+            throw new InvalidOperationException("Merchant import quantity or storage mismatch");
+        row[7]="-1";
+        try { ImportProduct(row);throw new InvalidOperationException("Invalid inventory quantity accepted"); }
+        catch(InvalidDataException){}
         Navigate("M21",false);
         LoadMerchantImport(xlsx);
         if(activeTables[0].All.Count!=1||activeTables[0].All[0].Cells[4]!="جاهز")

@@ -105,6 +105,8 @@ public sealed partial class InterfaceWindow
             table.PageSummary = result.Count == 0 ? "0 سجل" :
                 $"{start + 1}–{start + table.Visible.Count} من {result.Count} سجلًا";
             if (table.PageLabel != null) table.PageLabel.Text = table.PageSummary;
+            table.FilteredCount=result.Count;
+            table.AfterFilter?.Invoke();
         }
         UpdateEmptyBanners();
     }

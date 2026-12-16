@@ -102,7 +102,7 @@ public sealed partial class InterfaceWindow
         return result;
     }
 
-    static DesktopSheet ReadDesktopXlsx(string file)
+    static DesktopSheet ReadDesktopXlsx(string file,int width=4)
     {
         if(new FileInfo(file).Length>10*1024*1024)throw new InvalidDataException("حجم الملف يتجاوز 10 ميغابايت.");
         using var zip=ZipFile.OpenRead(file);
@@ -122,14 +122,18 @@ public sealed partial class InterfaceWindow
         foreach(var row in Xml("xl/worksheets/sheet1.xml").Descendants(ns+"row"))
         {
             if(data.Count>=5001)throw new InvalidDataException("الحد الأقصى 5000 منتج.");
-            var cells=new string[4];
+            var cells=new string[width];
             foreach(var cell in row.Elements(ns+"c"))
             {
                 var address=(string?)cell.Attribute("r")??"";
                 var column=0;
                 foreach(var c in address.TakeWhile(char.IsLetter))column=column*26+char.ToUpperInvariant(c)-'A'+1;
                 column--;
-                if(column<0||column>=4)continue;
+                if(column<0||column>=width)
+                {
+                    if(width>4 && (cell.HasElements || !string.IsNullOrWhiteSpace(cell.Value)))throw new InvalidDataException("عمود غير متوقع خارج القالب.");
+                    continue;
+                }
                 if(cell.Element(ns+"f")!=null)throw new InvalidDataException("استبدل المعادلات بقيم ثابتة قبل الاستيراد.");
                 var type=(string?)cell.Attribute("t");
                 var value=type=="inlineStr"?string.Concat(cell.Descendants(ns+"t").Select(t=>t.Value)):cell.Element(ns+"v")?.Value??"";

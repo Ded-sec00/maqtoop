@@ -42,7 +42,11 @@ public sealed partial class InterfaceWindow : Window
     void Navigate(string id,bool remember=true)
     {
         if (liveMode && !CanLiveNavigate(id)) id = role == "admin" ? "A01" : "M16";
-        var screen=screens.FirstOrDefault(s=>s.GetProperty("id").GetString()==id);
+        var layoutId = id;
+#if !ADMIN
+        layoutId = MerchantLayoutId(id);
+#endif
+        var screen=screens.FirstOrDefault(s=>s.GetProperty("id").GetString()==layoutId);
         if(screen.ValueKind==JsonValueKind.Undefined)return;
         var sameScreen = current == id;
         var savedScroll = sameScreen ? liveScrollViewer.VerticalOffset : 0;
@@ -56,6 +60,7 @@ public sealed partial class InterfaceWindow : Window
 #if !ADMIN
         DetachMerchantSidebar();
         refreshDashboardSearch = null;
+        noticeList = null;
 #endif
         current=id;
         activity.Text=$"{id} · {screen.GetProperty("title").GetString()} · السجلات المحلية: {records.Count}";
@@ -70,9 +75,22 @@ public sealed partial class InterfaceWindow : Window
             boxes.Add(Bounds(field.GetProperty("box")));
         }
         BeginReferenceScreen(screen);
+#if !ADMIN
+        if (liveMode && IsMerchantRegister(id))
+        {
+            foreach (var node in screen.GetProperty("layers").EnumerateArray()) AddLayer(node);
+            RenderMerchantRegister(id);
+        }
+        else if (liveMode && IsTradePage(id))
+        {
+            foreach (var node in screen.GetProperty("layers").EnumerateArray()) AddLayer(node);
+            RenderTradePage();
+        }
+        else
+#endif
         if (!liveMode || HasLiveWorkspace(id))
         {
-            if (!(liveMode && role == "merchant" && id == "M33")) MountReferenceTables(screen);
+            if (!(liveMode && role == "merchant" && id is "M29" or "M33" or "M-notifications")) MountReferenceTables(screen);
             ApplyLiveTableOverride(screen);
             foreach (var node in screen.GetProperty("layers").EnumerateArray()) AddLayer(node);
             RenderLiveScreenOverlay();
@@ -111,9 +129,14 @@ public sealed partial class InterfaceWindow : Window
         }
 #endif
 #if !ADMIN
-        RestoreMerchantFilters();
-        if (!liveMode || HasLiveWorkspace(id)) MountMerchantImport();
-        if (liveMode) FitMerchantSidebar(screen.GetProperty("height").GetDouble() - 30);
+        if (!liveMode || !IsMerchantRegister(current)) RestoreMerchantFilters();
+        if (!liveMode) MountMerchantImport();
+        if (liveMode)
+        {
+            MountTradeMenu();
+            MountMerchantNoticesNavigation();
+            FitMerchantSidebar(screen.GetProperty("height").GetDouble() - 30);
+        }
 #else
         ApplyDesktopFilters();
 #endif
@@ -278,12 +301,27 @@ public sealed partial class InterfaceWindow : Window
     void AddLayer(JsonElement n)
     {
 #if !ADMIN
-        if (liveMode && current == "M33")
+        if (liveMode)
+        {
+            var bounds = Bounds(n.GetProperty("box"));
+            if (bounds.Left >= SidebarStart && bounds.Top is >= 35 and < 455) return;
+            if (IsMerchantRegister(current) && bounds.Left < SidebarStart && (bounds.Top >= 68 || bounds.Width>1000 && Text(n,"color").StartsWith("rgba("))) return;
+            if (IsTradePage(current) && bounds.Left < SidebarStart && bounds.Top >= 68) return;
+            if (bounds.Left < SidebarStart &&
+                ((current == "M17" && bounds.Right <= 378 && bounds.Top >= 195 && bounds.Bottom <= 328) ||
+                 (current == "M31" && bounds.Top >= 320) ||
+                 (current == "M39" && bounds.Top >= 186)))
+                return;
+        }
+
+        if (liveMode && current is "M29" or "M33" or "M-notifications")
         {
             var bounds = Bounds(n.GetProperty("box"));
             if (bounds.Left < SidebarStart && bounds.Top >= 68) return;
         }
-        if (liveMode && current is "M16" or "M37")
+        if (liveMode && Bounds(n.GetProperty("box")) is var bellDot && bellDot.Left == 54 &&
+            bellDot.Top == 41 && bellDot.Width == 7 && Text(n, "type") == "rect") return;
+        if (liveMode && (IsMerchantRegister(current) || IsTradePage(current) || current is "M16" or "M29" or "M33" or "M37" or MerchantNoticesScreen))
         {
             var bounds = Bounds(n.GetProperty("box"));
             if (current == "M16" && bounds.Left >= 14 && bounds.Right <= 926 && bounds.Top >= 128)
@@ -310,7 +348,12 @@ public sealed partial class InterfaceWindow : Window
         switch(n.GetProperty("type").GetString())
         {
             case "rect":
-                element = new Border { Background=ColorBrush(liveMode && role == "merchant" && current == "M16" && b[0] == 1 && b[1] == 31 ? "#F8F9FB" : Text(n,"color")),BorderBrush=ColorBrush(Text(n,"border")),
+                var fill = liveMode && role == "merchant" && current == "M16" && b[0] == 1 && b[1] == 31 ? "#F8F9FB" : Text(n,"color");
+#if !ADMIN
+                if (current == MerchantNoticesScreen && b[0] == 949 && b[1] is >= 423 and < 424)
+                    fill = "#20212A";
+#endif
+                element = new Border { Background=ColorBrush(fill),BorderBrush=ColorBrush(Text(n,"border")),
                     Opacity=n.TryGetProperty("opacity",out var opacity)?opacity.GetDouble():1,
                     BorderThickness=new Thickness(Number(n,"borderWidth")), CornerRadius=new CornerRadius(Math.Min(Number(n,"radius"),Math.Min(b[2],b[3])/2)) };
                 if (n.TryGetProperty("shadow", out var shadow) && ColorBrush(Text(shadow, "color")) is SolidColorBrush shadowBrush)
@@ -472,7 +515,7 @@ public sealed partial class InterfaceWindow : Window
                     if (isSearch)
                     {
                         var fieldBounds = new Rect(b[0], b[1], b[2], b[3]);
-                        var layers = screens.First(s => Text(s, "id") == current).GetProperty("layers");
+                        var layers = MerchantScreen(current).GetProperty("layers");
                         // Match the icon within this field, including screens with a second search box.
                         var textRight = layers.EnumerateArray()
                             .Where(layer => Text(layer, "vectorIcon") == "i-search")
@@ -507,8 +550,17 @@ public sealed partial class InterfaceWindow : Window
 #if ADMIN
                         if(isSearch){desktopQueries[current]=input.Text==placeholder?"":input.Text;desktopPages[current]=0;ApplyDesktopFilters();}
 #else
-                        RestoreMerchantFilters();
-                        MountMerchantImport();
+                        if(liveMode && IsMerchantRegister(current))
+                        {
+                            desktopQueries[current]=input.Text==placeholder?"":input.Text.Trim();
+                            desktopPages[current]=0;
+                            ApplyDesktopFilters();
+                        }
+                        else
+                        {
+                            RestoreMerchantFilters();
+                            if (!liveMode) MountMerchantImport();
+                        }
 #endif
                     };
                     input.GotKeyboardFocus+=(_,_)=>{if(input.Text==placeholder && (isSearch||role=="merchant"))input.Clear();};

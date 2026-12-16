@@ -99,13 +99,13 @@ async function main() {
     assert.deepEqual(baselineRun.applied.map(x => x.version), ['013', '014']);
     await dbUpg.query("insert into purchase.sku(id, name) values (101, 'سجل إصدار 014')");
     const upgRun = await runMigrations(dbUpg, { root });
-    assert.deepEqual(upgRun.applied.map(x => x.version), ['015', '016', '017', '018']);
+    assert.deepEqual(upgRun.applied.map(x => x.version), ['015', '016', '017', '018', '019', '020', '021', '022', '023', '024']);
     assert.equal((await dbUpg.query('select name from purchase.sku where id = 101')).rows[0].name, 'سجل إصدار 014');
     assert.equal((await runMigrations(dbUpg, { root })).applied.length, 0);
     await dbUpg.end();
     dbUpg = null;
     evidence.push({
-      check: 'upgrade-012-to-014-and-014-to-018-with-existing-data',
+      check: 'upgrade-012-to-014-and-014-to-024-with-existing-data',
       versions: [...baselineRun.applied, ...upgRun.applied].map(migration => migration.version)
     });
 
