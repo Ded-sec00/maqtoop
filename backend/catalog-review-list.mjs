@@ -1,8 +1,10 @@
 import { AuthError } from './auth.mjs';
 const invalid=()=>new AuthError(400,'INVALID_INPUT','معاملات قائمة المراجعة غير صحيحة');
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const states=new Set(['all','draft','pending_review','changes_requested','rejected','withdrawn']);
-export function readReviewListQuery(params){
+const baseStates=new Set(['all','draft','pending_review','changes_requested','rejected','withdrawn']);
+const demoStates=new Set([...baseStates,'approved']);
+export function readReviewListQuery(params,allowApproved=false){
+  const states=allowApproved?demoStates:baseStates;
   const allowed=new Set(['q','merchantId','branchId','state','limit','cursor']);
   for(const key of params.keys())if(!allowed.has(key)||params.getAll(key).length!==1)throw invalid();
   const q=(params.get('q')||'').trim();const state=params.get('state')??'pending_review';const size=params.get('limit')??'100';

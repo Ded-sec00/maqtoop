@@ -53,6 +53,10 @@ export async function provisionRoles(db, database, passwords, { localDemo = fals
     specs.find(([login]) => login === 'mq_demo_admin')[2].push('admin_execute(text,jsonb,text,text)');
   if ((await db.query("select to_regprocedure('purchase_api.admin_draft(text,jsonb,text,text)') as draft")).rows[0].draft)
     specs.find(([login]) => login === 'mq_demo_admin')[2].push('admin_draft(text,jsonb,text,text)');
+  if ((await db.query("select to_regprocedure('purchase_api.admin_ops_read(text,jsonb,text)') as ops")).rows[0].ops)
+    specs.find(([login]) => login === 'mq_demo_admin')[2].push('admin_ops_read(text,jsonb,text)');
+  if ((await db.query("select to_regprocedure('purchase_api.admin_ops_write(text,text,jsonb,text,text,text)') as ops")).rows[0].ops)
+    specs.find(([login]) => login === 'mq_demo_admin')[2].push('admin_ops_write(text,text,jsonb,text,text,text)');
   if ((await db.query("select to_regprocedure('purchase_api.merchant_operations(bigint,jsonb,text,text)') as ops")).rows[0].ops)
     specs.find(([login]) => login === 'mq_demo_merchant')[2].push('merchant_operations(bigint,jsonb,text,text)', 'register_purchase(bigint,jsonb,text,text)');
   if ((await db.query("select to_regprocedure('purchase_api.inventory(bigint,jsonb,text,text)') as inventory")).rows[0].inventory) {

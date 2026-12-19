@@ -13,7 +13,7 @@
      <ControlTemplate.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="over" Property="Background" Value="#16838095"/></Trigger>
       <Trigger Property="IsPressed" Value="True"><Setter TargetName="over" Property="Background" Value="#29000000"/></Trigger>
-      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="over" Property="BorderBrush" Value="#AB6584D0"/><Setter TargetName="over" Property="BorderThickness" Value="2"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="over" Property="BorderBrush" Value="#AB142A"/><Setter TargetName="over" Property="BorderThickness" Value="2"/></Trigger>
       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>

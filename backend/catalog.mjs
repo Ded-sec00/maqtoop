@@ -82,7 +82,7 @@ export function createCatalog({gateway,actorPool,configuredLogins,testHooks,demo
     if(!allowed.has(login))throw new AuthError(401,'INVALID_SESSION','الجلسة غير صالحة');
     const list=route.op==='draft/list'?readMerchantListQuery(url.searchParams,login):null;
     const history=route.history?readCatalogHistoryQuery(url.searchParams,route.op,route.revision):null;
-    const review=route.op==='review/list'?readReviewListQuery(url.searchParams):null;
+    const review=route.op==='review/list'?readReviewListQuery(url.searchParams,demo):null;
     const options=route.options?readCatalogOptionsQuery(url.searchParams,route.merchantId):null;
     const write=['POST','PATCH'].includes(request.method);const key=request.headers['idempotency-key'];
     if(write&&(typeof key!=='string'||!/^[A-Za-z0-9:._-]{1,200}$/.test(key)))throw new AuthError(400,'INVALID_IDEMPOTENCY_KEY','مفتاح الطلب مطلوب');

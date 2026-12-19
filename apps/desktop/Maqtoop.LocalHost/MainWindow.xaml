@@ -257,7 +257,7 @@
                 <TextBlock x:Name="DetailProbe" Grid.Row="4" Grid.Column="1" Text="غير معروف" FontSize="13" Margin="0,0,0,6" />
 
                 <TextBlock Grid.Row="5" Grid.Column="0" Text="آخر خطأ (منقح)" FontSize="13" Foreground="{StaticResource InkSecondary}" Margin="0,0,20,0" />
-                <TextBlock x:Name="DetailError" Grid.Row="5" Grid.Column="1" Text="لا يوجد" FontSize="13" FlowDirection="LeftToRight" HorizontalAlignment="Right" TextWrapping="Wrap" />
+                <TextBlock x:Name="DetailError" Grid.Row="5" Grid.Column="1" Text="لا يوجد" FontSize="13" TextWrapping="Wrap" />
               </Grid>
 
               <Button x:Name="CopyDiagnosticButton" Style="{StaticResource SecondaryButton}"

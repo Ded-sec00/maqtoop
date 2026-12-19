@@ -8,6 +8,7 @@ namespace Maqtoop.Desktop;
 
 internal sealed class LocalDemoRuntime(string runtimeDirectory)
 {
+    const long MinimumFreeBytes = 512L * 1024 * 1024;
     internal const string StartupFlag = "--local-demo";
     internal static readonly Uri ServiceUri = RuntimeInformation.ProcessArchitecture == Architecture.X86
         ? new("http://127.0.0.1:43653")
@@ -20,14 +21,41 @@ internal sealed class LocalDemoRuntime(string runtimeDirectory)
         return new LocalDemoRuntime(Path.Combine(adminDirectory, "runtime"));
     }
 
+    internal static bool HasSufficientDiskSpace(string? overrideHome = null)
+    {
+        try
+        {
+            var envHome = overrideHome ?? Environment.GetEnvironmentVariable("MAQTOOP_LOCAL_DEMO_HOME");
+            var dataHome = !string.IsNullOrWhiteSpace(envHome)
+                ? Path.GetFullPath(envHome)
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Maqtoop", RuntimeInformation.ProcessArchitecture == Architecture.X86 ? "Demo-x86" : "Demo");
+            var root = Path.GetPathRoot(dataHome);
+            if (string.IsNullOrEmpty(root)) return true;
+            var drive = new DriveInfo(root);
+            return !drive.IsReady || drive.AvailableFreeSpace >= MinimumFreeBytes;
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
     internal async Task<bool> EnsureRunningAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(NodePath) || !File.Exists(ScriptPath))
             throw new FileNotFoundException();
         if (await ReadStatusAsync(cancellationToken) is bool runningStatus)
             return runningStatus;
+        if (!HasSufficientDiskSpace())
+            throw new InvalidOperationException("DISK_SPACE_LOW");
 
-        using var started = Process.Start(BuildCommand("start")) ?? throw new InvalidOperationException();
+        var startInfo = BuildCommand("start");
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+        using var started = Process.Start(startInfo) ?? throw new InvalidOperationException();
+        var stdoutTask = started.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var stderrTask = started.StandardError.ReadToEndAsync(CancellationToken.None);
         using var startupDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         startupDeadline.CancelAfter(TimeSpan.FromMinutes(2));
         try
@@ -35,6 +63,13 @@ internal sealed class LocalDemoRuntime(string runtimeDirectory)
             while (true)
             {
                 await Task.Delay(TimeSpan.FromSeconds(1), startupDeadline.Token);
+                if (started.HasExited && started.ExitCode != 0)
+                {
+                    if (await ReadStatusAsync(startupDeadline.Token) is bool existingStatus)
+                        return existingStatus;
+                    var code = await ReadExitCodeAsync(stdoutTask);
+                    throw new InvalidOperationException(code == "MIGRATION_FAILED" ? "MIGRATION_FAILED" : "STARTUP_FAILED");
+                }
                 if (await ReadStatusAsync(startupDeadline.Token) is bool status)
                     return status;
             }
@@ -43,6 +78,28 @@ internal sealed class LocalDemoRuntime(string runtimeDirectory)
         {
             throw new TimeoutException();
         }
+    }
+
+    static async Task<string?> ReadExitCodeAsync(Task<string> stdoutTask)
+    {
+        try
+        {
+            if (await Task.WhenAny(stdoutTask, Task.Delay(500)) != stdoutTask) return null;
+            var text = await stdoutTask;
+            foreach (var line in text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Reverse())
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.String)
+                        return c.GetString();
+                }
+                catch (JsonException) { }
+            }
+        }
+        catch { }
+        return null;
     }
 
     internal async Task<string?> CreateAdminAsync(string loginName, string password)

@@ -98,9 +98,24 @@ public sealed partial class InterfaceWindow
         };
     }
     readonly Dictionary<string,int> deskRevisions=new();
+    readonly Dictionary<string,(int Revision,string Hash)> deskSavedSnapshots=new();
     readonly Dictionary<string,(string Payload,WriteIntent Request)> draftRetries=new();
 
-    void BindDraft(string id,Dictionary<string,TextBox> inputs,WrapPanel action,TextBlock note)
+    internal static string ComputeDeskFieldsHash(IEnumerable<KeyValuePair<string,string>> pairs)
+    {
+        var sorted=new JsonObject();
+        foreach(var pair in pairs.OrderBy(p=>p.Key,StringComparer.Ordinal))
+            if(!string.IsNullOrWhiteSpace(pair.Value)) sorted[pair.Key]=pair.Value.Trim();
+        var bytes=System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sorted.ToJsonString()));
+        return Convert.ToHexString(bytes);
+    }
+
+    internal static bool CanCommitDeskPreview(int previewCount,int currentRevision,(int Revision,string Hash)? savedSnapshot,(int Revision,string Hash)? previewedSnapshot,string currentHash) =>
+        previewCount>0 && currentRevision>0 &&
+        savedSnapshot is {} saved && saved.Revision==currentRevision && saved.Hash==currentHash &&
+        previewedSnapshot is {} previewed && previewed.Revision==currentRevision && previewed.Hash==currentHash;
+
+    void BindDraft(string id,Dictionary<string,TextBox> inputs,WrapPanel action,TextBlock note,List<Action>? onDraftUpdated=null)
     {
         var sourcePage=deskBody;
         string[] path=["v1","admin","drafts",id];
@@ -144,10 +159,19 @@ public sealed partial class InterfaceWindow
                 if(write && (revision<=0||!JsonNode.DeepEquals(data,fields)))throw new InvalidOperationException();
                 deskRevisions[id]=revision;
                 draftRetries.Remove(id);
-                if(revision==0){note.Text="لا توجد مسودة محفوظة.";return;}
+                if(revision==0)
+                {
+                    deskSavedSnapshots.Remove(id);
+                    if(onDraftUpdated!=null)foreach(var cb in onDraftUpdated)cb();
+                    note.Text="لا توجد مسودة محفوظة.";
+                    return;
+                }
                 if(!write)
                     foreach(var (key,box) in inputs)box.Text=data[key]?.GetValue<string>()??"";
-                note.Text=(write?"حُفظت المسودة الخاصة":"استُرجعت المسودة الخاصة")+$" · النسخة {revision} · لم تُنفذ العملية.";
+                var savedHash=ComputeDeskFieldsHash(data.Select(p=>new KeyValuePair<string,string>(p.Key,p.Value?.GetValue<string>()??"")));
+                deskSavedSnapshots[id]=(revision,savedHash);
+                if(onDraftUpdated!=null)foreach(var cb in onDraftUpdated)cb();
+                note.Text=(write?"حُفظت المسودة الخاصة":"استُرجعت المسودة الخاصة")+$" · النسخة {revision} · {(PostingHelp.ContainsKey(id)?"أعد المعاينة ثم تأكيد التنفيذ.":"لم تُنفذ العملية.")}";
             }
             catch(Exception ex)
             {
@@ -215,13 +239,14 @@ public sealed partial class InterfaceWindow
             preview.Children.Add(Caption(DeskCalculation(id,values),16,Ink,true));
             preview.BringIntoView();
         },true,"eye"));
-        BindDraft(id,inputs,action,note);
+        var onDraftUpdated=new List<Action>();
+        BindDraft(id,inputs,action,note,onDraftUpdated);
         action.Children.Add(DeskButton("مسح الحقول",()=>{
             if(inputs.Values.Any(x=>x.Text.Length!=0)&&ShowReferencePrompt(this,"مسح الحقول","مسح المدخلات المعروضة؟ تبقى المسودة المحفوظة على الخادم.","مسح"))
                 foreach(var box in inputs.Values)box.Clear();
         }));
         panel.Children.Add(grid);panel.Children.Add(note);panel.Children.Add(action);panel.Children.Add(preview);
-        AddPostingControls(id,panel,inputs,preview,action,note);
+        AddPostingControls(id,panel,inputs,preview,action,note,onDraftUpdated);
         body.Children.Add(DeskCard(panel,20));
     }
 }

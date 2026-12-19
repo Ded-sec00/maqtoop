@@ -206,7 +206,8 @@ internal partial class SignInView
         Account.TextAlignment = RevealedPassword.TextAlignment = TextAlignment.Right;
         Account.TextChanged += (_, _) => AccountHint.Visibility =
             Account.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Password.FlowDirection = FlowDirection.RightToLeft;
+        Password.FlowDirection = FlowDirection.LeftToRight;
+        Password.HorizontalContentAlignment = HorizontalAlignment.Right;
         Reveal.Background = RevealedPassword.Background = Brushes.Transparent;
         foreach (var field in new[] { AccountFrame, PasswordFrame })
         {

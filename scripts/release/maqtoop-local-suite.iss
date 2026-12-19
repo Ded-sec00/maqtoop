@@ -4,7 +4,8 @@ AppName=Maqtoop Local Suite
 AppVersion={#AppVersion}
 AppPublisher=Maqtoop
 DefaultDirName={localappdata}\Maqtoop Local Suite
-DisableDirPage=yes
+DisableDirPage=no
+AllowNoIcons=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -36,6 +37,8 @@ Name: "{autoprograms}\تاجر مقطوب"; Filename: "{app}\Merchant\Maqtoop.Me
 Name: "{autodesktop}\مركز اتصال مقطوب"; Filename: "{app}\Host\Maqtoop.LocalHost.exe"; WorkingDir: "{app}\Host"; Tasks: desktopicon
 Name: "{autodesktop}\إدارة مقطوب"; Filename: "{app}\Admin\Maqtoop.Admin.exe"; Parameters: "--local-demo"; WorkingDir: "{app}\Admin"; Tasks: desktopicon
 Name: "{autodesktop}\تاجر مقطوب"; Filename: "{app}\Merchant\Maqtoop.Merchant.exe"; Parameters: "--local-demo"; WorkingDir: "{app}\Merchant"; Tasks: desktopicon
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "MaqtoopLocalHost"; Flags: dontcreatekey uninsdeletevalue
 [Run]
 Filename: "{app}\Host\Maqtoop.LocalHost.exe"; WorkingDir: "{app}\Host"; Description: "تشغيل مركز اتصال مقطوب"; Flags: nowait postinstall skipifsilent
 

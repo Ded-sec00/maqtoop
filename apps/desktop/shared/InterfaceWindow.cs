@@ -425,7 +425,38 @@ public sealed partial class InterfaceWindow : Window
 #if !ADMIN
                 if(current=="M37" && b[0]<395 && b[2]>200 && b[1]>150)
                 {
-                    if(merchantImage!=null){element=new Image {Source=merchantImage,Stretch=Stretch.UniformToFill,IsHitTestVisible=false};break;}
+                    if(merchantImage!=null)
+                    {
+                        var img = new Image {Source=merchantImage,Stretch=Stretch.UniformToFill,IsHitTestVisible=false};
+                        if (liveMode)
+                        {
+                            var box = new Grid();
+                            box.Children.Add(img);
+                            var manageBtn = new Button
+                            {
+                                Content = $"إدارة الصور ({liveDraftImages.Count})",
+                                FontFamily = arabic,
+                                FontSize = 10,
+                                FontWeight = FontWeights.SemiBold,
+                                Padding = new Thickness(8, 3, 8, 3),
+                                Margin = new Thickness(6),
+                                Background = new SolidColorBrush(Color.FromArgb(230, 255, 255, 255)),
+                                Foreground = ColorBrush("#171A20"),
+                                BorderBrush = ColorBrush("#E7E8EC"),
+                                BorderThickness = new Thickness(1),
+                                HorizontalAlignment = HorizontalAlignment.Left,
+                                VerticalAlignment = VerticalAlignment.Bottom,
+                                Cursor = Cursors.Hand
+                            };
+                            AutomationProperties.SetName(manageBtn, "إدارة الصور");
+                            manageBtn.Click += (_, _) => ShowMerchantPhotosAndDescription();
+                            box.Children.Add(manageBtn);
+                            element = box;
+                            break;
+                        }
+                        element = img;
+                        break;
+                    }
                     if (liveMode)
                     {
                         element = BuildProductImagePicker();
@@ -795,7 +826,7 @@ public sealed partial class InterfaceWindow : Window
         var actionsRow=new StackPanel {Orientation=Orientation.Horizontal};
         actionsRow.Children.Add(confirm);actionsRow.Children.Add(cancel);
         body.Children.Add(actionsRow);
-        var dialog=new Window {Owner=this,Title=title,Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto},Width=540,Height=650,FontFamily=arabic,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var dialog=new Window {Owner=this,Title=title,Content=new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled},Width=540,Height=650,FontFamily=arabic,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         cancel.Click+=(_,_)=>dialog.Close();
         var preview=false;
         foreach(var input in inputs.Values)input.TextChanged+=(_,_)=>{preview=false;confirm.Content="معاينة البيانات";summary.Text="";};

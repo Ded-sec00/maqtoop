@@ -22,7 +22,7 @@ public sealed partial class InterfaceWindow
         ["A79"]="أدخل اسم موظف مسجّل وتاريخي البداية والنهاية بصيغة YYYY-MM-DD. التسجيل لا يوافق على الطلب تلقائيًا."
     };
 
-    void AddPostingControls(string id,Panel panel,Dictionary<string,TextBox> inputs,StackPanel preview,WrapPanel actions,TextBlock note)
+    void AddPostingControls(string id,Panel panel,Dictionary<string,TextBox> inputs,StackPanel preview,WrapPanel actions,TextBlock note,List<Action>? onDraftUpdated=null)
     {
         if(!PostingHelp.TryGetValue(id,out var help))return;
         var page=deskBody;
@@ -37,16 +37,38 @@ public sealed partial class InterfaceWindow
         actions.Children.Add(commit);
         commit.IsEnabled=false;
         bool busy=false;
+        (int Revision,string Hash)? previewedSnapshot=null;
+        void InvalidatePreview()
+        {
+            previewedSnapshot=null;
+            preview.Children.Clear();
+            commit.IsEnabled=false;
+        }
+        onDraftUpdated?.Add(InvalidatePreview);
         void Freeze(bool value)
         {
             busy=value;actions.IsEnabled=!value;history.IsEnabled=!value;
             foreach(var input in inputs.Values)input.IsReadOnly=value;
         }
-        foreach(var input in inputs.Values)input.TextChanged+=(_,_)=>commit.IsEnabled=false;
+        foreach(var input in inputs.Values)input.TextChanged+=(_,_)=>{previewedSnapshot=null;commit.IsEnabled=false;};
         ((Button)actions.Children[0]).Click+=(_,_)=>{
-            commit.IsEnabled=preview.Children.Count>0 && deskRevisions.GetValueOrDefault(id)>0;
-            if(preview.Children.Count>0 && !commit.IsEnabled)
+            previewedSnapshot=null;
+            commit.IsEnabled=false;
+            if(preview.Children.Count==0)return;
+            var rev=deskRevisions.GetValueOrDefault(id);
+            var currentHash=ComputeDeskFieldsHash(inputs.Select(p=>new KeyValuePair<string,string>(p.Key,p.Value.Text)));
+            if(rev<=0 || !deskSavedSnapshots.TryGetValue(id,out var saved) || saved.Revision!=rev)
+            {
                 note.Text="احفظ مسودة أولًا ثم أعد المعاينة لتأكيد التنفيذ.";
+                return;
+            }
+            if(saved.Hash!=currentHash)
+            {
+                note.Text="عُدّلت الحقول بعد آخر حفظ. احفظ المسودة أولًا ثم أعد المعاينة لتأكيد التنفيذ.";
+                return;
+            }
+            previewedSnapshot=(rev,currentHash);
+            commit.IsEnabled=true;
         };
         void Report(Exception ex)
         {
@@ -57,6 +79,7 @@ public sealed partial class InterfaceWindow
                 ApiException { Code:"INSUFFICIENT_CASH" }=>"رصيد الصندوق غير كافٍ.",
                 ApiException { Code:"MISSING_CONTROL" }=>"أنشئ حسابات الرقابة المطلوبة للعملة أولًا.",
                 ApiException { Code:"DUPLICATE_DOCUMENT" }=>"مرجع مسجل من قبل أو فترة متداخلة.",
+                ApiException { Code:"REVISION_CHANGED" or "STALE_DOCUMENT" }=>"تغيّرت نسخة المسودة على الخادم. أعد الاسترجاع والمعاينة قبل التنفيذ.",
                 ApiException { Status:409 }=>"تغيّرت البيانات. راجع السجل والنسخة المحفوظة قبل المحاولة.",
                 ApiException { Status:400 }=>"راجع القيم والعملة والمراجع والكميات.",
                 _=>"تعذر تأكيد النتيجة. راجع السجل قبل إعادة المحاولة بنفس النسخة."
@@ -107,8 +130,16 @@ public sealed partial class InterfaceWindow
         }
         view.Click+=async (_,_)=>await Read();
         commit.Click+=async (_,_)=>{
+            var currentHash=ComputeDeskFieldsHash(inputs.Select(p=>new KeyValuePair<string,string>(p.Key,p.Value.Text)));
+            var rev=deskRevisions.GetValueOrDefault(id);
+            deskSavedSnapshots.TryGetValue(id,out var savedSnapshot);
             if(busy||page!=deskBody||liveApi==null||liveGuard?.Capture() is not {} stamp||
-               preview.Children.Count==0||!deskRevisions.TryGetValue(id,out var rev)||rev<=0)return;
+               !CanCommitDeskPreview(preview.Children.Count,rev,deskSavedSnapshots.ContainsKey(id)?savedSnapshot:null,previewedSnapshot,currentHash))
+            {
+                InvalidatePreview();
+                note.Text="تغيّرت البيانات أو النسخة بعد المعاينة. احفظ المسودة ثم أعد المعاينة.";
+                return;
+            }
             var fields=new JsonObject();
             foreach(var (key,input) in inputs)fields[key]=input.Text.Trim();
             var text=string.Join("\n",inputs.Select(p=>p.Key+"  "+p.Value.Text.Trim()));
@@ -121,7 +152,7 @@ public sealed partial class InterfaceWindow
                 var result=await liveApi.SendJsonAsync(stamp.Session.Token,request);
                 if(!liveGuard.IsCurrent(stamp)||page!=deskBody)return;
                 string number=result["receipt"]!.GetValue<string>();
-                history.Children.Clear();preview.Children.Clear();commit.IsEnabled=false;
+                history.Children.Clear();InvalidatePreview();
                 note.Text=(result["replayed"]!.GetValue<bool>()?"سبق تسجيل العملية رقم ":"تم تسجيل العملية رقم ")+number;
                 note.BringIntoView();
             }

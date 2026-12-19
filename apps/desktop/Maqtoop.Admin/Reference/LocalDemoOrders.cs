@@ -24,7 +24,7 @@ public sealed partial class InterfaceWindow
         {
             Owner = this, Title = "الطلبات التجريبية", Width = 580, Height = 660, FontFamily = arabic,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+            Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }
         };
 
         T Field<T>(string label, T field) where T : Control

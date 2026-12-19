@@ -96,7 +96,7 @@ public sealed partial class InterfaceWindow
         var isDisabled=node.TryGetProperty("disabled",out var disabled)&&disabled.GetBoolean();
         if(label.Contains("مرور"))
         {
-            var pw=new PasswordBox {PasswordChar='●',MaxLength=256,Padding=new Thickness(6,2,6,2),BorderThickness=new Thickness(0),Background=Brushes.White,FontSize=11,VerticalContentAlignment=VerticalAlignment.Center,FlowDirection=FlowDirection.RightToLeft,IsEnabled=liveMode && current=="A01" ? true : !isDisabled,ToolTip=liveMode?"أدخل كلمة المرور":"كلمة مرور التجربة لا تُحفظ في السجل"};
+            var pw=new PasswordBox {PasswordChar='●',MaxLength=256,Padding=new Thickness(6,2,6,2),BorderThickness=new Thickness(0),Background=Brushes.White,FontSize=11,VerticalContentAlignment=VerticalAlignment.Center,FlowDirection=FlowDirection.LeftToRight,HorizontalContentAlignment=HorizontalAlignment.Right,IsEnabled=liveMode && current=="A01" ? true : !isDisabled,ToolTip=liveMode?"أدخل كلمة المرور":"كلمة مرور التجربة لا تُحفظ في السجل"};
             System.Windows.Automation.AutomationProperties.SetName(pw,label);
             return pw;
         }

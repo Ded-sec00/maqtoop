@@ -16,7 +16,7 @@ public sealed partial class InterfaceWindow
         var rows=liveAdminDrafts.Select(d=>new DeskProduct(d,d.Title,d.MerchantName??d.MerchantId??"—",
             d.Content["supplyAmount"]?.ToString()??"—",d.State switch
             {
-                "pending_review"=>"بانتظار المراجعة","changes_requested"=>"مطلوب تعديل",
+                "pending_review"=>"بانتظار المراجعة","approved"=>"معتمدة","changes_requested"=>"مطلوب تعديل",
                 "rejected"=>"مرفوضة","withdrawn"=>"مسحوبة","draft"=>"مسودة",_=>d.State
             },d.Published?"منشور":"غير منشور")).ToList();
         var block=new StackPanel();
@@ -34,7 +34,7 @@ public sealed partial class InterfaceWindow
         grid.SelectionChanged+=(_,_)=>open.IsEnabled=grid.SelectedItem is DeskProduct;
         grid.MouseDoubleClick+=(_,e)=>{if(ItemsControl.ContainerFromElement(grid,e.OriginalSource as DependencyObject) is DataGridRow)Open();};
         var query=DeskInput("بحث باسم الصنف أو التاجر",deskQueries.GetValueOrDefault("A08",""));
-        var state=new ComboBox {ItemsSource=new[]{"كل الحالات","بانتظار المراجعة","مطلوب تعديل","مرفوضة","مسحوبة","مسودة"},
+        var state=new ComboBox {ItemsSource=new[]{"كل الحالات","بانتظار المراجعة","معتمدة","مطلوب تعديل","مرفوضة","مسحوبة","مسودة"},
             SelectedIndex=deskFilters.GetValueOrDefault("A08"),MinWidth=144,Margin=new Thickness(8,0,8,0)};
         DockTo(controls,open,Dock.Left);DockTo(controls,state,Dock.Left);controls.Children.Add(query);
         var summary=Caption("",13,Muted);summary.Margin=new Thickness(0,12,0,0);
@@ -52,7 +52,6 @@ public sealed partial class InterfaceWindow
         }
         query.TextChanged+=(_,_)=>Filter();state.SelectionChanged+=(_,_)=>Filter();Filter();
         block.Children.Add(controls);block.Children.Add(grid);block.Children.Add(summary);
-        if(rows.Count==50)block.Children.Add(Caption("التصفية ضمن أول 50 مسودة محمّلة.",12,Muted));
         body.Children.Add(DeskCard(block));
     }
 
@@ -66,6 +65,7 @@ public sealed partial class InterfaceWindow
         }
         var strip=new DockPanel {Margin=new Thickness(0,0,0,14)};
         DockTo(strip,DeskButton("اعتماد ونشر",()=>ShowAdminWarrantyAndReviewDialog(draft),true,"shield"),Dock.Left);
+        DockTo(strip,DeskButton("سجل النسخ والمقارنة",()=>_ = ShowAdminRevisionsDialogAsync(draft),false,"clock"),Dock.Left);
         strip.Children.Add(Caption(draft.Title,19,Ink,true));
         body.Children.Add(strip);
         var split=new Grid();

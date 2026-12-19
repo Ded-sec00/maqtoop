@@ -53,8 +53,8 @@ $targetMigrations = Join-Path $runtime 'db/migrations'
 $null = New-Item -ItemType Directory -Path $targetBackend,$targetMigrations,(Join-Path $targetBackend 'node_modules')
 Copy-Item -LiteralPath $node -Destination $runtime
 Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtime 'NODE-LICENSE.txt')
-foreach ($source in @('auth.mjs','catalog-history.mjs','catalog-list.mjs','catalog-media.mjs','catalog-options.mjs',
-    'catalog-review-list.mjs','catalog.mjs','demo-routes.mjs','local-demo.mjs','migrate.mjs','role-provision.mjs','server.mjs')) {
+foreach ($source in @('auth.mjs','backup.mjs','catalog-history.mjs','catalog-list.mjs','catalog-media.mjs','catalog-options.mjs',
+    'catalog-review-list.mjs','catalog.mjs','demo-routes.mjs','local-demo.mjs','migrate.mjs','ops-routes.mjs','role-provision.mjs','server.mjs')) {
     Copy-Item -LiteralPath (Join-Path $backend $source) -Destination $targetBackend
 }
 Get-ChildItem -LiteralPath $NodeModulesDirectory -Directory | Where-Object Name -ne '.bin' |

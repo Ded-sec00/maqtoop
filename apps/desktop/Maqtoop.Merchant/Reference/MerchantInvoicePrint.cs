@@ -26,13 +26,25 @@ public sealed partial class InterfaceWindow
             var units=Cell(invoice,"quantity");
             var unitPrice=Cell(invoice,"unitAmount");
             var total=Money(SaleAmount(invoice));
+            var cashier=Cell(invoice,"cashier");
+            if(cashier=="") cashier=liveGuard?.Current?.LoginName ?? "—";
+            var serial=Cell(invoice,"serial");
+            var warranty=Cell(invoice,"warrantyTerms");
+            if(warranty=="" && invoice["duration"]!=null)
+            {
+                var unit=Cell(invoice,"unit") switch { "year"=>"سنة", "day"=>"يوم", _=>"شهر" };
+                warranty=$"ضمان {Cell(invoice,"duration")} {unit}";
+            }
             var details=TradeStack(TradeText("مقطوب",19,true,Wine),TradeText(branch.Label,13,true),
                 TradeText("فاتورة بيع نقدي",12,true),TradeText(Cell(invoice,"id"),11),
-                TradeText(MovementTime(invoice)?.LocalDateTime.ToString("dd/MM/yyyy  HH:mm") ?? "—"),new Separator(),
+                TradeText(MovementTime(invoice)?.LocalDateTime.ToString("dd/MM/yyyy  HH:mm") ?? "—"),
+                TradeText("الكاشير   ·   "+cashier,10),new Separator(),
                 a4 ? TradeStack(TradeRow(true,"الصنف","الكمية","سعر الوحدة","الإجمالي"),
                     TradeRow(false,name,units,unitPrice,total)) :
                     TradeStack(TradeText(name,12,true),TradeText(units+" × "+unitPrice+" ر.ي"),TradeText("--------------------------------")),
                 TradeText("الإجمالي   "+total,14,true),TradeText("طريقة الدفع   ·   نقدي"),
+                serial!="" ? TradeText("الرقم التسلسلي   ·   "+serial,10) : new Border(),
+                warranty!="" ? TradeText("الضمان   ·   "+warranty,10) : TradeText("تُقدّم خدمات الضمان عبر فروع مقطوب وفق شروط الصنف.",9,false,Muted),
                 TradeText(a4?"صفحة 1 من 1":"شكرًا لزيارتكم",10));
             return new Border { Width=a4?600:80*96/25.4,MinHeight=a4?849:380,Padding=new Thickness(a4?32:14),
                 Background=Brushes.White,Child=details,FlowDirection=FlowDirection.RightToLeft };
@@ -42,7 +54,7 @@ public sealed partial class InterfaceWindow
         Refresh();
         void Print()
         {
-            if(!short.TryParse(copies.Text,out var count) || count is <1 or >99)
+            if(!short.TryParse(NormalizeDecimalInput(copies.Text),out var count) || count is <1 or >99)
             {status.Text="أدخل عدد نسخ بين 1 و99";return;}
             if(liveGuard?.IsCurrent(stamp)!=true || liveSelectedBranch?.Id!=branch.Id) return;
             try

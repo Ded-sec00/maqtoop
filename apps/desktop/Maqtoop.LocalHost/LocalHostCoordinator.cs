@@ -31,6 +31,7 @@ internal sealed class LocalHostCoordinator
 
     DateTimeOffset? lastCheckedAt;
     string? lastErrorRedacted;
+    volatile bool startingInProgress;
 
     internal LocalHostCoordinator(string? baseDirectory = null)
     {
@@ -205,6 +206,22 @@ internal sealed class LocalHostCoordinator
                 diskLow);
         }
 
+        if (startingInProgress && errorCode == "NOT_READY")
+        {
+            lastErrorRedacted = errorCode;
+            return BuildSnapshot(
+                HostState.Starting,
+                "جارٍ تشغيل قاعدة البيانات…",
+                "يتم تجهيز قاعدة البيانات وتشغيل خدمة مقطوب المحلية. قد يستغرق ذلك بضع ثوانٍ.",
+                apiPortOpen ? ProbeStatus.Healthy : ProbeStatus.Unavailable,
+                ProbeStatus.Unavailable,
+                null,
+                adminOpen,
+                merchantOpen,
+                diskFree,
+                diskLow);
+        }
+
         // One or both ports are listening, yet authenticated status failed => unknown/occupied port or incompatible instance
         lastErrorRedacted = errorCode ?? "PORT_OCCUPIED";
         return BuildSnapshot(
@@ -242,6 +259,15 @@ internal sealed class LocalHostCoordinator
                 return current;
             }
 
+            if (current.State == HostState.Error && current.LastErrorRedacted == "API_NOT_READY")
+            {
+                await InvokeEngineAsync("stop", TimeSpan.FromSeconds(20), cancellationToken);
+                current = await ProbeAsync(cancellationToken);
+                if (current.State is HostState.Ready or HostState.NeedsAdmin or HostState.MissingRuntime or HostState.PortOccupied or HostState.DiskSpaceLow)
+                    return current;
+            }
+
+            startingInProgress = true;
             onProgress?.Invoke(current with
             {
                 State = HostState.Starting,
@@ -255,12 +281,17 @@ internal sealed class LocalHostCoordinator
                 MerchantBlockedReason = "انتظر حتى يكتمل تشغيل الخادم."
             });
 
-            using var startProcess = Process.Start(BuildCommand("start"));
+            var startInfo = BuildCommand("start");
+            startInfo.RedirectStandardOutput = true;
+            startInfo.RedirectStandardError = true;
+            using var startProcess = Process.Start(startInfo);
             if (startProcess == null)
             {
                 lastErrorRedacted = "PROCESS_START_FAILED";
                 return BuildErrorSnapshot("تعذر بدء عملية الخادم المحلي.", "STARTUP_FAILED", current);
             }
+            var stdoutTask = startProcess.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var stderrTask = startProcess.StandardError.ReadToEndAsync(CancellationToken.None);
 
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             deadline.CancelAfter(TimeSpan.FromMinutes(2));
@@ -276,11 +307,31 @@ internal sealed class LocalHostCoordinator
                     // Check if start process exited unexpectedly before becoming ready
                     if (startProcess.HasExited && startProcess.ExitCode != 0)
                     {
+                        startingInProgress = false;
+                        var processCode = await ReadStartFailureCodeAsync(stdoutTask);
                         lastCheckedAt = DateTimeOffset.Now;
-                        lastErrorRedacted = "STARTUP_FAILED";
                         var latest = await ProbeAsync(cancellationToken);
-                        if (latest.State is HostState.Ready or HostState.NeedsAdmin)
+                        if (latest.State is HostState.Ready or HostState.NeedsAdmin or HostState.DiskSpaceLow)
                             return latest;
+                        if (processCode == "MIGRATION_FAILED")
+                        {
+                            lastErrorRedacted = "MIGRATION_FAILED";
+                            return BuildSnapshot(
+                                HostState.MigrationFailed,
+                                "فشل ترحيل قاعدة البيانات المحلية",
+                                "تعذر تحديث بنية قاعدة البيانات المحلية. لا تُحذف بياناتك تلقائيًا؛ راجع نسخة التشغيل قبل المتابعة.",
+                                ProbeStatus.Unavailable,
+                                ProbeStatus.Unavailable,
+                                null,
+                                latest.AdminWindowOpen,
+                                latest.MerchantWindowOpen,
+                                latest.DiskFreeBytes,
+                                latest.DiskLowWarning);
+                        }
+                        if (latest.State == HostState.PortOccupied)
+                            return latest;
+
+                        lastErrorRedacted = processCode ?? "STARTUP_FAILED";
                         return BuildSnapshot(
                             HostState.Error,
                             "تعذر تشغيل الخادم المحلي",
@@ -318,6 +369,7 @@ internal sealed class LocalHostCoordinator
         }
         finally
         {
+            startingInProgress = false;
             lifecycleGate.Release();
         }
     }
@@ -653,10 +705,43 @@ internal sealed class LocalHostCoordinator
         }
     }
 
+    internal static string? ParseProcessErrorCode(string? stdoutText)
+    {
+        if (string.IsNullOrWhiteSpace(stdoutText)) return null;
+        foreach (var line in stdoutText.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Reverse())
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("code", out var c) &&
+                    c.ValueKind == JsonValueKind.String)
+                {
+                    return SanitizeErrorCode(c.GetString());
+                }
+            }
+            catch (JsonException) { }
+        }
+        return null;
+    }
+
+    static async Task<string?> ReadStartFailureCodeAsync(Task<string> stdoutTask)
+    {
+        try
+        {
+            var finished = await Task.WhenAny(stdoutTask, Task.Delay(500));
+            return finished == stdoutTask ? ParseProcessErrorCode(await stdoutTask) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     static string SanitizeErrorCode(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return "UNKNOWN_ERROR";
-        var allowed = new[] { "INVALID_INPUT", "ALREADY_INITIALIZED", "STARTUP_FAILED", "NOT_READY", "STOP_FAILED" };
+        var allowed = new[] { "INVALID_INPUT", "ALREADY_INITIALIZED", "STARTUP_FAILED", "MIGRATION_FAILED", "NOT_READY", "STOP_FAILED", "PORT_OCCUPIED" };
         return allowed.Contains(raw, StringComparer.Ordinal) ? raw : "UNKNOWN_ERROR";
     }
 }

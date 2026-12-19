@@ -1,5 +1,7 @@
 using System.IO;
+using System.IO.Pipes;
 using System.Security.Principal;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using WpfApp = System.Windows.Application;
@@ -12,17 +14,24 @@ public partial class App : WpfApp
     Mutex? instanceMutex;
     EventWaitHandle? activateEvent;
     RegisteredWaitHandle? activateWait;
+    CancellationTokenSource? pipeCts;
     TrayController? tray;
     MainWindow? mainWindow;
     bool exiting;
 
     internal static WpfFontFamily ReferenceFont { get; private set; } = new("Segoe UI");
 
+    internal static string ResolveExternalCommand(string[] args) =>
+        args.Any(a => string.Equals(a, "--open-admin", StringComparison.OrdinalIgnoreCase)) ? "open-admin"
+        : args.Any(a => string.Equals(a, "--open-merchant", StringComparison.OrdinalIgnoreCase)) ? "open-merchant"
+        : "activate";
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        if (!TryAcquireSingleInstance())
+        var externalCommand = ResolveExternalCommand(e.Args);
+        if (!TryAcquireSingleInstance(externalCommand))
         {
             Shutdown(0);
             return;
@@ -54,21 +63,18 @@ public partial class App : WpfApp
             _ = mainWindow.InitializeHeadlessAsync();
         }
 
-        if (e.Args.Any(a => string.Equals(a, "--open-admin", StringComparison.OrdinalIgnoreCase)))
+        if (externalCommand is "open-admin" or "open-merchant")
         {
-            _ = mainWindow.LaunchRoleAsync("admin");
-        }
-        else if (e.Args.Any(a => string.Equals(a, "--open-merchant", StringComparison.OrdinalIgnoreCase)))
-        {
-            _ = mainWindow.LaunchRoleAsync("merchant");
+            _ = mainWindow.HandleExternalCommandAsync(externalCommand);
         }
     }
 
-    bool TryAcquireSingleInstance()
+    bool TryAcquireSingleInstance(string externalCommand)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var sid = identity.User?.Value ?? "current";
         var prefix = $@"Local\Maqtoop.LocalHost.{sid}";
+        var pipeName = $"Maqtoop.LocalHost.{sid}.Pipe";
         activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, prefix + ".Activate");
         instanceMutex = new Mutex(false, prefix + ".Instance");
         bool owns;
@@ -77,7 +83,8 @@ public partial class App : WpfApp
 
         if (!owns)
         {
-            activateEvent.Set();
+            if (!TryForwardViaPipe(pipeName, externalCommand))
+                activateEvent.Set();
             activateEvent.Dispose();
             activateEvent = null;
             instanceMutex.Dispose();
@@ -91,7 +98,62 @@ public partial class App : WpfApp
             _ = Dispatcher.BeginInvoke(() => mainWindow?.RestoreFromTray());
         }, null, Timeout.Infinite, executeOnlyOnce: false);
 
+        pipeCts = new CancellationTokenSource();
+        _ = Task.Run(() => ListenForCommandsAsync(pipeName, pipeCts.Token));
+
         return true;
+    }
+
+    static bool TryForwardViaPipe(string pipeName, string command)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
+            client.Connect(1200);
+            var payload = Encoding.UTF8.GetBytes(command + "\n");
+            client.Write(payload, 0, payload.Length);
+            client.Flush();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    async Task ListenForCommandsAsync(string pipeName, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                using var server = new NamedPipeServerStream(
+                    pipeName,
+                    PipeDirection.In,
+                    1,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await server.WaitForConnectionAsync(token);
+                using var reader = new StreamReader(server, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+                var line = (await reader.ReadLineAsync(token))?.Trim();
+                if (!string.IsNullOrEmpty(line) && !Dispatcher.HasShutdownStarted)
+                {
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (mainWindow != null) _ = mainWindow.HandleExternalCommandAsync(line);
+                    });
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                try { await Task.Delay(250, token); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
     }
 
     static WpfFontFamily LoadReferenceFont()
@@ -113,6 +175,7 @@ public partial class App : WpfApp
     {
         if (exiting) return;
         exiting = true;
+        pipeCts?.Cancel();
         mainWindow?.AllowClose();
         mainWindow?.Close();
         tray?.Dispose();
@@ -122,6 +185,8 @@ public partial class App : WpfApp
 
     protected override void OnExit(ExitEventArgs e)
     {
+        pipeCts?.Cancel();
+        pipeCts?.Dispose();
         tray?.Dispose();
         activateWait?.Unregister(null);
         activateEvent?.Dispose();

@@ -379,6 +379,7 @@ public sealed partial class InterfaceWindow
         edits.Clear();history.Clear();referenceTables.Clear();selectedReferenceRow=null;
         liveEditingDraft=null;liveDraftContent=new();liveDraftImages.Clear();merchantImage=null;
         liveMerchantConflictMessage=null;livePendingMerchantWrite=null;
+        liveSavedMerchantPayloadJson=null;liveMerchantPriceError=null;
         merchantOps=null;inventory=null;stockBatch=stockNotice="";
         trade=new();
     }
@@ -435,6 +436,7 @@ public sealed partial class InterfaceWindow
         liveEditingDraft = null;
         livePendingMerchantWrite = null;
         liveMerchantConflictMessage = null;
+        liveMerchantPriceError = null;
         liveDraftImages.Clear();
         merchantImage = null;
         liveDraftContent = new JsonObject
@@ -455,6 +457,7 @@ public sealed partial class InterfaceWindow
             ["mediaAssetIds"] = new JsonArray(),
             ["warrantyOptions"] = new JsonArray()
         };
+        liveSavedMerchantPayloadJson = CanonicalDraftPayload(liveDraftContent);
         SyncM37FieldsFromLiveDraft();
         Navigate("M37", true);
     }
@@ -473,6 +476,7 @@ public sealed partial class InterfaceWindow
             liveDraftContent = (JsonObject)fresh.Content.DeepClone();
             livePendingMerchantWrite = null;
             liveMerchantConflictMessage = null;
+            liveMerchantPriceError = null;
             liveDraftImages.Clear();
             merchantImage = null;
             foreach (var assetId in fresh.MediaIds)
@@ -482,6 +486,7 @@ public sealed partial class InterfaceWindow
                 liveDraftImages[assetId] = ImageUtil.FromBytes(bytes);
                 merchantImage ??= LoadFrozenBitmapImage(bytes);
             }
+            liveSavedMerchantPayloadJson = CanonicalDraftPayload(liveDraftContent);
             SyncM37FieldsFromLiveDraft();
             Navigate("M37", true);
         }
@@ -515,9 +520,36 @@ public sealed partial class InterfaceWindow
         }
     }
 
+    static string CanonicalDraftPayload(JsonObject content)
+    {
+        var copy = (JsonObject)content.DeepClone();
+        copy["category"] = "phone";
+        copy["condition"] = "new";
+        copy["currency"] = "YER";
+        var sorted = new JsonObject();
+        foreach (var kv in copy.OrderBy(k => k.Key, StringComparer.Ordinal))
+            sorted[kv.Key] = kv.Value?.DeepClone();
+        return sorted.ToJsonString();
+    }
+
+    void RemoveLiveDraftImage(string assetId)
+    {
+        var ids = (liveDraftContent["mediaAssetIds"] as JsonArray ?? new JsonArray())
+            .Select(x => x?.ToString() ?? "")
+            .Where(x => x.Length > 0 && x != assetId)
+            .Select(x => (JsonNode?)JsonValue.Create(x))
+            .ToArray();
+        liveDraftContent["mediaAssetIds"] = new JsonArray(ids);
+        liveDraftImages.Remove(assetId);
+        merchantImage = liveDraftImages.Values.FirstOrDefault();
+        livePendingMerchantWrite = null;
+        Navigate("M37", false);
+    }
+
     void ReadM37FieldsIntoLiveDraft()
     {
         if (current != "M37") return;
+        liveMerchantPriceError = null;
         var screen = MerchantScreen("M37");
         foreach (var node in screen.GetProperty("layers").EnumerateArray().Where(n => Text(n, "kind") == "field"))
         {
@@ -525,7 +557,16 @@ public sealed partial class InterfaceWindow
             var key = $"M37:{Number(node, "id")}";
             if (!edits.TryGetValue(key, out var val)) continue;
             if (lbl == "الاسم") liveDraftContent["suggestedTitle"] = val.Trim();
-            else if (lbl == "سعر التاجر" && TryParsePositiveAmount(val, out var amt)) liveDraftContent["supplyAmount"] = amt;
+            else if (lbl == "سعر التاجر")
+            {
+                if (TryParsePositiveAmount(val, out var amt)) liveDraftContent["supplyAmount"] = amt;
+                else
+                {
+                    liveDraftContent["supplyAmount"] = "";
+                    if (!string.IsNullOrWhiteSpace(val))
+                        liveMerchantPriceError = "أدخل سعر تاجر موجبًا وصالحًا بالريال اليمني دون رموز غير صالحة.";
+                }
+            }
             else if (lbl == "لون المتغير") liveDraftContent["color"] = val.Trim();
             else if (lbl == "الوصف") liveDraftContent["description"] = val.Trim();
         }
@@ -563,10 +604,13 @@ public sealed partial class InterfaceWindow
             var assetId = await liveApi.UploadImageAsync(stamp.Session.Token, intent);
             if (!liveGuard.IsCurrent(stamp)) return;
             var ids = liveDraftContent["mediaAssetIds"] as JsonArray ?? new JsonArray();
+            if (ids.Count >= 10)
+            { ShowProductNotice("الحد الأقصى للصور", "صورة المنتج", "يُسمح بحد أقصى 10 صور لكل مسودة.", "i-alert", "warning"); return; }
             ids.Add(assetId);
             liveDraftContent["mediaAssetIds"] = ids;
             liveDraftImages[assetId] = ImageUtil.FromBytes(bytes);
-            merchantImage = LoadFrozenBitmapImage(bytes);
+            merchantImage ??= LoadFrozenBitmapImage(bytes);
+            livePendingMerchantWrite = null;
             Navigate("M37", false);
             ShowProductNotice("تم رفع الصورة", "صورة المنتج", "تم رفع الصورة الخاصة إلى الخادم. احفظ المسودة لربطها بها.", "i-check", "success");
         }
@@ -588,21 +632,63 @@ public sealed partial class InterfaceWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 6, 0, 12)
         };
         System.Windows.Automation.AutomationProperties.SetName(description, "وصف المنتج");
-        panel.Children.Add(new TextBlock { Text = "وصف المنتج" });
+        panel.Children.Add(new TextBlock { Text = "وصف المنتج", FontWeight = FontWeights.Bold });
         panel.Children.Add(description);
+
+        var galleryHeader = new TextBlock { Text = $"الصور الخاصة المرفقة ({liveDraftImages.Count}/10):", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 6) };
+        var galleryWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+        void RebuildGallery()
+        {
+            galleryHeader.Text = $"الصور الخاصة المرفقة ({liveDraftImages.Count}/10):";
+            galleryWrap.Children.Clear();
+            var ids = (liveDraftContent["mediaAssetIds"] as JsonArray)?.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToArray() ?? [];
+            if (ids.Length == 0)
+            {
+                galleryWrap.Children.Add(new TextBlock { Text = "لا توجد صور مرفقة حاليًا.", Foreground = ColorBrush("#58677D") });
+                return;
+            }
+            foreach (var assetId in ids)
+            {
+                if (!liveDraftImages.TryGetValue(assetId, out var bmp)) continue;
+                var card = new StackPanel { Width = 128, Margin = new Thickness(0, 0, 8, 8) };
+                card.Children.Add(new Image { Source = bmp, Width = 120, Height = 90, Stretch = Stretch.Uniform });
+                var delBtn = ProductAction("حذف الصورة", false);
+                delBtn.Margin = new Thickness(0, 4, 0, 0);
+                delBtn.Click += (_, _) =>
+                {
+                    RemoveLiveDraftImage(assetId);
+                    RebuildGallery();
+                };
+                card.Children.Add(delBtn);
+                galleryWrap.Children.Add(new Border
+                {
+                    BorderBrush = ColorBrush("#E7E8EC"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(6), Margin = new Thickness(0, 0, 8, 8), Child = card
+                });
+            }
+        }
+        RebuildGallery();
+        panel.Children.Add(galleryHeader);
+        panel.Children.Add(galleryWrap);
+
         var apply = ProductAction("اعتماد الوصف في المسودة", true);
         var upload = ProductAction("اعتماد الوصف وإرفاق صورة", false);
-        panel.Children.Add(apply);
-        panel.Children.Add(upload);
+        var actionsRow = new WrapPanel();
+        actionsRow.Children.Add(apply);
+        upload.Margin = new Thickness(8, 0, 0, 0);
+        actionsRow.Children.Add(upload);
+        panel.Children.Add(actionsRow);
         var dialog = new Window
         {
-            Owner = this, Title = "الصور والوصف", Content = panel, Width = 500,
-            SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner
+            Owner = this, Title = "الصور والوصف",
+            Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+            Width = 540, Height = 560, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         void Apply()
         {
             if (liveGuard?.IsActive != true) return;
             liveDraftContent["description"] = description.Text.Trim();
+            livePendingMerchantWrite = null;
             SyncM37FieldsFromLiveDraft();
             Navigate("M37", false);
         }
@@ -681,29 +767,124 @@ public sealed partial class InterfaceWindow
         Group(storageBox, ramBox, colorBox);
         Group(supplyBox, qtyBox);
 
-        root.Children.Add(new TextBlock { Text = "خيار الضمان الأول · تبقى الخيارات الإضافية المحفوظة دون تعديل", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 6) });
-        var wOpts = liveDraftContent["warrantyOptions"] as JsonArray ?? new JsonArray();
-        var w0 = wOpts.Count > 0 && wOpts[0] is JsonObject jo ? jo : new JsonObject();
-        var wDuration = AddInput("مدة الضمان (عدد صحيح 1..9999):", w0["duration"]?.ToString() ?? "12", ltr: true);
-        ComboBox WarrantyChoice(string selected, params (string Key, string Label)[] options) => new()
+        var editableOptions = (liveDraftContent["warrantyOptions"] as JsonArray ?? new JsonArray())
+            .OfType<JsonObject>()
+            .Select(o => (JsonObject)o.DeepClone())
+            .ToList();
+        if (editableOptions.Count == 0)
+            editableOptions.Add(new JsonObject { ["duration"] = 12, ["unit"] = "month", ["guarantorKind"] = "supplier" });
+
+        root.Children.Add(new TextBlock { Text = "خيارات الضمان (حتى 12 خيارًا):", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 10, 0, 6) });
+        var optSelector = new ComboBox { Margin = new Thickness(0, 2, 0, 6), Height = 27, FontSize = 11 };
+        AutomationProperties.SetName(optSelector, "خيار الضمان المعروض");
+        var addOptBtn = ProductAction("إضافة خيار ضمان", false);
+        var removeOptBtn = ProductAction("حذف الخيار المحدد", false);
+        removeOptBtn.Margin = new Thickness(8, 0, 0, 0);
+        var optBar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        optBar.Children.Add(addOptBtn);
+        optBar.Children.Add(removeOptBtn);
+        root.Children.Add(optSelector);
+        root.Children.Add(optBar);
+
+        var wDuration = AddInput("مدة الضمان (عدد صحيح 1..9999):", "", ltr: true);
+        ComboBox WarrantyChoice(string? selected, params (string Key, string Label)[] options) => new()
         {
             ItemsSource = options.Select(option => new KeyValuePair<string, string>(option.Key, option.Label)),
             DisplayMemberPath = "Value", SelectedValuePath = "Key", SelectedValue = selected,
             Margin = new Thickness(0, 2, 0, 7), Height = 27, FontSize = 11
         };
-        var wUnit = WarrantyChoice(w0["unit"]?.ToString() ?? "month", ("month", "شهر"), ("year", "سنة"), ("day", "يوم"));
+        var wUnit = WarrantyChoice("month", ("", "غير محددة"), ("month", "شهر"), ("year", "سنة"), ("day", "يوم"));
         AddField("وحدة المدة:", wUnit);
-        var wKind = WarrantyChoice(w0["guarantorKind"]?.ToString() ?? "supplier",
-            ("supplier", "مورد"), ("agent", "وكيل"), ("manufacturer", "مصنّع"), ("other", "أخرى"));
+        var wKind = WarrantyChoice("supplier", ("", "غير محددة"), ("supplier", "مورد"), ("agent", "وكيل"), ("manufacturer", "مصنّع"), ("other", "أخرى"));
         AddField("صفة الضامن:", wKind);
-        var wName = AddInput("اسم الضامن الفعلي (خاص بالمراجعة):", w0["guarantorName"]?.ToString() ?? "");
-        var wCov = AddInput("ما يشمله الضمان:", w0["coverage"]?.ToString() ?? "", multiline: true);
-        var wExc = AddInput("الاستثناءات (أو تصريح بعدم وجود استثناءات):", w0["exclusions"]?.ToString() ?? "", multiline: true);
-        var wClaim = AddInput("إجراءات المطالبة والأدلة عبر مقطوب:", w0["claimProcedure"]?.ToString() ?? "", multiline: true);
-        var wStart = AddInput("متى تبدأ مدة الضمان:", w0["startTerms"]?.ToString() ?? "");
-        var wRepl = AddInput("شروط الجهاز البديل:", w0["replacementTerms"]?.ToString() ?? "");
+        var wName = AddInput("اسم الضامن الفعلي (خاص بالمراجعة):", "");
+        var wCov = AddInput("ما يشمله الضمان:", "", multiline: true);
+        var wExc = AddInput("الاستثناءات (أو تصريح بعدم وجود استثناءات):", "", multiline: true);
+        var wClaim = AddInput("إجراءات المطالبة والأدلة عبر مقطوب:", "", multiline: true);
+        var wStart = AddInput("متى تبدأ مدة الضمان:", "");
+        var wRepl = AddInput("شروط الجهاز البديل:", "");
         Group(wDuration, wUnit);
         Group(wKind, wName);
+
+        var activeOptionIndex = 0;
+        var switchingOption = false;
+        void SaveCurrentWarrantyInputs(int idx)
+        {
+            if (idx < 0 || idx >= editableOptions.Count) return;
+            var option = new JsonObject();
+            var rawDur = NormalizeDecimalInput(wDuration.Text);
+            if (int.TryParse(rawDur, out var dur) && dur is >= 1 and <= 9999)
+                option["duration"] = dur;
+            else if (!string.IsNullOrWhiteSpace(rawDur))
+                option["rawDuration"] = wDuration.Text.Trim();
+            if (wUnit.SelectedValue is string unitStr && unitStr.Length > 0) option["unit"] = unitStr;
+            if (wKind.SelectedValue is string gkStr && gkStr.Length > 0) option["guarantorKind"] = gkStr;
+            void SetOpt(string k, string v) { if (!string.IsNullOrWhiteSpace(v)) option[k] = v.Trim(); }
+            SetOpt("guarantorName", wName.Text);
+            SetOpt("coverage", wCov.Text);
+            SetOpt("exclusions", wExc.Text);
+            SetOpt("claimProcedure", wClaim.Text);
+            SetOpt("startTerms", wStart.Text);
+            SetOpt("replacementTerms", wRepl.Text);
+            editableOptions[idx] = option;
+        }
+        void LoadWarrantyInputs(int idx)
+        {
+            switchingOption = true;
+            try
+            {
+                var cur = idx >= 0 && idx < editableOptions.Count ? editableOptions[idx] : null;
+                wDuration.Text = cur?["rawDuration"]?.ToString() ?? cur?["duration"]?.ToString() ?? "";
+                wUnit.SelectedValue = cur?["unit"]?.ToString() ?? "";
+                wKind.SelectedValue = cur?["guarantorKind"]?.ToString() ?? "";
+                wName.Text = cur?["guarantorName"]?.ToString() ?? "";
+                wCov.Text = cur?["coverage"]?.ToString() ?? "";
+                wExc.Text = cur?["exclusions"]?.ToString() ?? "";
+                wClaim.Text = cur?["claimProcedure"]?.ToString() ?? "";
+                wStart.Text = cur?["startTerms"]?.ToString() ?? "";
+                wRepl.Text = cur?["replacementTerms"]?.ToString() ?? "";
+            }
+            finally { switchingOption = false; }
+        }
+        void RefreshOptionSelector(int targetIndex)
+        {
+            switchingOption = true;
+            try
+            {
+                optSelector.ItemsSource = Enumerable.Range(0, editableOptions.Count)
+                    .Select(i => $"خيار الضمان #{i + 1}").ToArray();
+                activeOptionIndex = editableOptions.Count == 0 ? -1 : Math.Clamp(targetIndex, 0, editableOptions.Count - 1);
+                optSelector.SelectedIndex = activeOptionIndex;
+                addOptBtn.IsEnabled = editableOptions.Count < 12;
+                removeOptBtn.IsEnabled = editableOptions.Count > 0;
+                var hasOpt = activeOptionIndex >= 0;
+                wDuration.IsEnabled = wUnit.IsEnabled = wKind.IsEnabled = wName.IsEnabled =
+                    wCov.IsEnabled = wExc.IsEnabled = wClaim.IsEnabled = wStart.IsEnabled = wRepl.IsEnabled = hasOpt;
+            }
+            finally { switchingOption = false; }
+            LoadWarrantyInputs(activeOptionIndex);
+        }
+        optSelector.SelectionChanged += (_, _) =>
+        {
+            if (switchingOption) return;
+            SaveCurrentWarrantyInputs(activeOptionIndex);
+            activeOptionIndex = optSelector.SelectedIndex;
+            LoadWarrantyInputs(activeOptionIndex);
+        };
+        addOptBtn.Click += (_, _) =>
+        {
+            if (editableOptions.Count >= 12) return;
+            SaveCurrentWarrantyInputs(activeOptionIndex);
+            editableOptions.Add(new JsonObject { ["duration"] = 12, ["unit"] = "month", ["guarantorKind"] = "supplier" });
+            RefreshOptionSelector(editableOptions.Count - 1);
+        };
+        removeOptBtn.Click += (_, _) =>
+        {
+            if (activeOptionIndex < 0 || activeOptionIndex >= editableOptions.Count) return;
+            editableOptions.RemoveAt(activeOptionIndex);
+            RefreshOptionSelector(Math.Min(activeOptionIndex, editableOptions.Count - 1));
+        };
+        RefreshOptionSelector(0);
 
         var err = new TextBlock { Foreground = ColorBrush("#ab142a"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8) };
         var applyBtn = ProductAction("اعتماد الحقول في المسودة", true);
@@ -716,14 +897,28 @@ public sealed partial class InterfaceWindow
             Width = 680, Height = 680, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
         layout.Children.Add(ProductFooter(applyBtn, dialog));
-        layout.Children.Add(new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        layout.Children.Add(new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         applyBtn.Click += (_, _) =>
         {
+            SaveCurrentWarrantyInputs(activeOptionIndex);
             if (!int.TryParse(NormalizeDecimalInput(storageBox.Text), out var st) || st < 1 ||
                 !int.TryParse(NormalizeDecimalInput(ramBox.Text), out var rm) || rm < 1 ||
                 !int.TryParse(NormalizeDecimalInput(qtyBox.Text), out var qt) || qt < 1 ||
                 !TryParsePositiveAmount(supplyBox.Text, out var sup))
             { err.Text = "تحقق من القيم الرقمية (السعة والذاكرة والكمية وسعر التوريد)."; return; }
+
+            var finalOptions = new JsonArray();
+            for (var i = 0; i < editableOptions.Count; i++)
+            {
+                var opt = editableOptions[i];
+                if (opt.ContainsKey("rawDuration"))
+                {
+                    err.Text = $"راجع مدة الضمان في الخيار #{i + 1} (عدد صحيح من 1 إلى 9999).";
+                    return;
+                }
+                var copy = (JsonObject)opt.DeepClone();
+                if (copy.Count > 0) finalOptions.Add(copy);
+            }
 
             liveDraftContent["suggestedTitle"] = titleBox.Text.Trim();
             liveDraftContent["brand"] = brandBox.Text.Trim();
@@ -735,27 +930,10 @@ public sealed partial class InterfaceWindow
             liveDraftContent["supplyAmount"] = sup;
             liveDraftContent["description"] = descBox.Text.Trim();
             liveDraftContent["proposedWarranty"] = freeWarrantyBox.Text.Trim();
+            liveDraftContent["warrantyOptions"] = finalOptions;
 
-            var option = new JsonObject();
-            if (int.TryParse(NormalizeDecimalInput(wDuration.Text), out var dur) && dur is >= 1 and <= 9999)
-                option["duration"] = dur;
-            if (wUnit.SelectedValue is string unitStr) option["unit"] = unitStr;
-            if (wKind.SelectedValue is string gkStr) option["guarantorKind"] = gkStr;
-            void SetOpt(string k, string v) { if (!string.IsNullOrWhiteSpace(v)) option[k] = v.Trim(); }
-            SetOpt("guarantorName", wName.Text);
-            SetOpt("coverage", wCov.Text);
-            SetOpt("exclusions", wExc.Text);
-            SetOpt("claimProcedure", wClaim.Text);
-            SetOpt("startTerms", wStart.Text);
-            SetOpt("replacementTerms", wRepl.Text);
-
-            if (option.Count > 0)
-            {
-                if (wOpts.Count == 0) wOpts.Add(option);
-                else wOpts[0] = option;
-                if (wOpts.Parent==null) liveDraftContent["warrantyOptions"] = wOpts;
-            }
-
+            liveMerchantPriceError = null;
+            livePendingMerchantWrite = null;
             SyncM37FieldsFromLiveDraft();
             Navigate("M37", false);
             dialog.Close();
@@ -768,6 +946,11 @@ public sealed partial class InterfaceWindow
         if (liveGuard == null || liveApi == null || liveSelectedBranch == null)
         { ShowProductNotice("حفظ المسودة", "الفرع مطلوب", "اختر فرعًا مخولًا أولًا.", "i-alert", "warning"); return; }
         ReadM37FieldsIntoLiveDraft();
+        if (liveMerchantPriceError != null)
+        {
+            ShowProductNotice("سعر التاجر غير صالح", "تحقق من السعر", liveMerchantPriceError, "i-alert", "warning");
+            return;
+        }
         if (string.IsNullOrWhiteSpace(liveDraftContent["brand"]?.ToString()) ||
             string.IsNullOrWhiteSpace(liveDraftContent["model"]?.ToString()) ||
             string.IsNullOrWhiteSpace(liveDraftContent["suggestedTitle"]?.ToString()) ||
@@ -785,15 +968,22 @@ public sealed partial class InterfaceWindow
             payload["category"] = "phone";
             payload["condition"] = "new";
             payload["currency"] = "YER";
-            var intent = livePendingMerchantWrite ?? (liveEditingDraft == null
+            var freshIntent = liveEditingDraft == null
                 ? CatalogIntents.CreateDraft(liveSelectedBranch.Id, payload)
-                : CatalogIntents.UpdateDraft(liveEditingDraft.Id, liveEditingDraft.Version, payload));
+                : CatalogIntents.UpdateDraft(liveEditingDraft.Id, liveEditingDraft.Version, payload);
+            var intent = livePendingMerchantWrite != null &&
+                livePendingMerchantWrite.Method == freshIntent.Method &&
+                livePendingMerchantWrite.Segments.SequenceEqual(freshIntent.Segments) &&
+                livePendingMerchantWrite.Body == freshIntent.Body
+                ? livePendingMerchantWrite
+                : freshIntent;
             livePendingMerchantWrite = intent;
             var saved = await liveApi.SendDraftAsync(stamp.Session.Token, intent);
             if (!liveGuard.IsCurrent(stamp) || saved.BranchId!=liveSelectedBranch?.Id) return;
             livePendingMerchantWrite = null;
             liveEditingDraft = saved;
             liveDraftContent = (JsonObject)saved.Content.DeepClone();
+            liveSavedMerchantPayloadJson = CanonicalDraftPayload(liveDraftContent);
             await RefreshMerchantLiveAsync();
             if (!liveGuard.IsCurrent(stamp)) return;
             ShowProductNotice("تم الحفظ", "تم حفظ التعديلات بنجاح",
@@ -822,6 +1012,18 @@ public sealed partial class InterfaceWindow
     {
         if (liveGuard == null || liveApi == null || liveEditingDraft == null)
         { ShowProductNotice("إرسال للمراجعة", "حفظ المسودة مطلوب", "احفظ المسودة أولًا قبل إرسالها.", "i-alert", "warning"); return; }
+        ReadM37FieldsIntoLiveDraft();
+        if (liveMerchantPriceError != null)
+        {
+            ShowProductNotice("سعر التاجر غير صالح", "تحقق من السعر", liveMerchantPriceError, "i-alert", "warning");
+            return;
+        }
+        if (liveSavedMerchantPayloadJson != null && CanonicalDraftPayload(liveDraftContent) != liveSavedMerchantPayloadJson)
+        {
+            ShowProductNotice("تعديلات غير محفوظة", "حفظ المسودة مطلوب",
+                "عدّلت بيانات المسودة أو الصور أو الضمان بعد آخر حفظ. احفظ المسودة أولًا قبل إرسالها للمراجعة الداخلية.", "i-alert", "warning");
+            return;
+        }
         var stamp = liveGuard.Capture();
         if (stamp == null) return;
         try
@@ -830,6 +1032,8 @@ public sealed partial class InterfaceWindow
             var submitted = await liveApi.SendDraftAsync(stamp.Session.Token, intent);
             if (!liveGuard.IsCurrent(stamp)) return;
             liveEditingDraft = submitted;
+            liveDraftContent = (JsonObject)submitted.Content.DeepClone();
+            liveSavedMerchantPayloadJson = CanonicalDraftPayload(liveDraftContent);
             await RefreshMerchantLiveAsync();
             if (!liveGuard.IsCurrent(stamp)) return;
             ShowProductNotice("تم الإرسال", "إرسال المسودة للمراجعة الداخلية",
@@ -841,6 +1045,41 @@ public sealed partial class InterfaceWindow
             if (!liveGuard.IsCurrent(stamp)) return;
             if (liveGuard.HandleDenied(ex, stamp)) return;
             ShowProductNotice("تعذر الإرسال", "إرسال المسودة للمراجعة الداخلية", ex.Message, "i-alert", "error");
+        }
+    }
+
+    async Task WithdrawMerchantLiveDraftAsync()
+    {
+        if (liveGuard == null || liveApi == null || liveEditingDraft == null) return;
+        if (liveEditingDraft.State != "pending_review")
+        {
+            ShowProductNotice("سحب من المراجعة", "الحالة لا تسمح", "يمكن سحب المسودة فقط عندما تكون قيد المراجعة.", "i-alert", "warning");
+            return;
+        }
+        var confirm = ShowProductNotice("سحب من المراجعة", "تأكيد سحب المسودة",
+            $"سحب «{liveEditingDraft.Title}» من قائمة المراجعة الداخلية لإعادتها إلى التعديل؟", "i-alert", "warning", acceptLabel: "سحب المسودة");
+        if (!confirm) return;
+        var stamp = liveGuard.Capture();
+        if (stamp == null) return;
+        try
+        {
+            var withdrawn = await liveApi.SendDraftAsync(stamp.Session.Token, CatalogIntents.WithdrawDraft(liveEditingDraft.Id, liveEditingDraft.Version));
+            if (!liveGuard.IsCurrent(stamp)) return;
+            livePendingMerchantWrite = null;
+            liveEditingDraft = withdrawn;
+            liveDraftContent = (JsonObject)withdrawn.Content.DeepClone();
+            liveSavedMerchantPayloadJson = CanonicalDraftPayload(liveDraftContent);
+            SyncM37FieldsFromLiveDraft();
+            await RefreshMerchantLiveAsync();
+            if (!liveGuard.IsCurrent(stamp)) return;
+            ShowProductNotice("تم السحب", "سحب المسودة من المراجعة",
+                "أصبحت المسودة قابلة للتعديل والحفظ من جديد.", "i-check", "success");
+        }
+        catch (Exception ex)
+        {
+            if (!liveGuard.IsCurrent(stamp)) return;
+            if (liveGuard.HandleDenied(ex, stamp)) return;
+            ShowProductNotice("تعذر السحب", "سحب المسودة من المراجعة", ex.Message, "i-alert", "error");
         }
     }
 
@@ -882,6 +1121,7 @@ public sealed partial class InterfaceWindow
         var panel = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
         var picker = new ComboBox { ItemsSource = products, DisplayMemberPath = nameof(CashProduct.Label), SelectedIndex = 0, Margin = new Thickness(0, 4, 0, 12) };
         var quantity = new TextBox { Text = "1", Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 12) };
+        var totalPreview = new TextBlock { FontWeight = FontWeights.Bold, FontSize = 14, Margin = new Thickness(0, 0, 0, 12) };
         var commit = new Button { Content = "إتمام البيع النقدي", Background = ColorBrush("#e60022"), Foreground = Brushes.White, Padding = new Thickness(14, 8, 14, 8) };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         System.Windows.Automation.AutomationProperties.SetName(picker, "الصنف وخيار الضمان");
@@ -890,6 +1130,7 @@ public sealed partial class InterfaceWindow
         panel.Children.Add(picker);
         panel.Children.Add(new TextBlock { Text = "الكمية" });
         panel.Children.Add(quantity);
+        panel.Children.Add(totalPreview);
         panel.Children.Add(commit);
         panel.Children.Add(status);
         var dialog = new Window
@@ -898,18 +1139,40 @@ public sealed partial class InterfaceWindow
             SizeToContent = SizeToContent.Height, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
+        void UpdateCashTotal()
+        {
+            if (picker.SelectedItem is CashProduct prod &&
+                int.TryParse(NormalizeDecimalInput(quantity.Text), out var q) && q >= 1 && q <= prod.Available)
+            {
+                totalPreview.Text = $"الإجمالي: {Money(q * TradeAmount(prod.UnitAmount))}";
+                totalPreview.Foreground = ColorBrush("#171A20");
+            }
+            else
+            {
+                totalPreview.Text = "الإجمالي: —";
+                totalPreview.Foreground = ColorBrush("#AB142A");
+            }
+        }
+        picker.SelectionChanged += (_, _) => UpdateCashTotal();
+        quantity.TextChanged += (_, _) => UpdateCashTotal();
+        UpdateCashTotal();
+
         WriteIntent? intent = null;
         commit.Click += async (_, _) =>
         {
             if (!liveGuard.IsCurrent(stamp) || !commit.IsEnabled) return;
+            if (picker.SelectedItem is not CashProduct product ||
+                !int.TryParse(NormalizeDecimalInput(quantity.Text), out var units) ||
+                units < 1 || units > product.Available)
+            {
+                status.Text = "أدخل كمية ضمن المتاح.";
+                return;
+            }
             if (intent == null)
             {
-                if (picker.SelectedItem is not CashProduct product || !int.TryParse(quantity.Text, out var units) ||
-                    units < 1 || units > product.Available)
-                {
-                    status.Text = "أدخل كمية ضمن المتاح.";
-                    return;
-                }
+                var unitSuffix = product.Unit switch { "year" => "سنة", "day" => "يوم", _ => "شهر" };
+                var confirmMsg = $"الصنف: {product.Title}\nالضمان: {product.Duration} {unitSuffix}\nالكمية: {units}\nالإجمالي: {Money(units * TradeAmount(product.UnitAmount))}";
+                if (!ShowReferencePrompt(dialog, "معاينة وتأكيد البيع النقدي", confirmMsg, "تأكيد البيع") || !liveGuard.IsCurrent(stamp)) return;
                 intent = WriteIntent.New("POST", ["v1", "merchant", "pos"], new()
                 {
                     ["branchId"] = branch.Id, ["submissionId"] = product.SubmissionId,
@@ -920,12 +1183,18 @@ public sealed partial class InterfaceWindow
             JsonObject invoice;
             try
             {
-                invoice = await liveApi.SendJsonAsync(stamp.Session.Token, intent);
+                invoice = await SendRecorded(stamp, intent);
             }
             catch (Exception ex)
             {
                 if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
-                status.Text = ex.Message;
+                status.Text = ex is ApiException api ? api.Code switch
+                {
+                    "RETRY_PENDING" => "توجد عملية معلقة. افتح تفاصيل المزامنة في M59.",
+                    "BUSY" => "انتظر انتهاء العملية السابقة.",
+                    "STOCK_CHANGED" or "OUT_OF_STOCK" => "تغير الرصيد المتاح. حدّث نقطة البيع وأعد المحاولة.",
+                    _ => api.Message
+                } : "نتيجة البيع غير مؤكدة. اضغط تأكيد مجددًا أو راجع M59.";
                 if (ex is ApiException { Status: >= 400 and < 500 })
                 {
                     intent = null;

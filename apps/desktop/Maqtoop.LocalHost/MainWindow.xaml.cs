@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     readonly DispatcherTimer pollTimer;
     TrayController? tray;
     HostSnapshot? currentSnapshot;
+    Task? startupTask;
     bool allowClose;
     bool busy;
 
@@ -51,7 +52,7 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await InitializeAndStartIfStoppedAsync();
+            await EnsureStartedOnceAsync();
             pollTimer.Start();
         };
     }
@@ -64,13 +65,27 @@ public partial class MainWindow : Window
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Activate();
-        _ = RefreshNowAsync();
+        if (!busy) _ = RefreshNowAsync();
     }
 
     internal async Task InitializeHeadlessAsync()
     {
-        await InitializeAndStartIfStoppedAsync();
+        await EnsureStartedOnceAsync();
         pollTimer.Start();
+    }
+
+    Task EnsureStartedOnceAsync() => startupTask ??= InitializeAndStartIfStoppedAsync();
+
+    internal async Task HandleExternalCommandAsync(string command)
+    {
+        if (command is "open-admin" or "open-merchant")
+        {
+            await EnsureStartedOnceAsync();
+            var role = command == "open-admin" ? "admin" : "merchant";
+            await LaunchRoleAsync(role);
+            return;
+        }
+        RestoreFromTray();
     }
 
     void ApplyResponsiveBounds()
@@ -151,8 +166,9 @@ public partial class MainWindow : Window
 
     internal async Task<HostSnapshot> RefreshNowAsync()
     {
+        if (busy && currentSnapshot != null) return currentSnapshot;
         var snapshot = await coordinator.ProbeAsync();
-        ApplySnapshot(snapshot);
+        if (!busy) ApplySnapshot(snapshot);
         return snapshot;
     }
 
@@ -171,7 +187,7 @@ public partial class MainWindow : Window
         {
             var snapshot = await coordinator.StartAndWaitAsync(progress =>
                 Dispatcher.Invoke(() => ApplySnapshot(progress)));
-            ApplySnapshot(snapshot);
+            currentSnapshot = snapshot;
         }
         catch
         {
@@ -242,7 +258,7 @@ public partial class MainWindow : Window
         try
         {
             var result = await coordinator.StopAsync();
-            ApplySnapshot(result);
+            currentSnapshot = result;
         }
         finally
         {
@@ -273,7 +289,7 @@ public partial class MainWindow : Window
         {
             var result = await coordinator.RestartAsync(progress =>
                 Dispatcher.Invoke(() => ApplySnapshot(progress)));
-            ApplySnapshot(result);
+            currentSnapshot = result;
         }
         finally
         {
@@ -370,6 +386,7 @@ public partial class MainWindow : Window
 
         RestartMenuItem.IsEnabled = !busy && s.State is not HostState.MissingRuntime;
         SafeStopMenuItem.IsEnabled = !busy && s.CanStop;
+        MoreActionsButton.IsEnabled = !busy;
         RefreshButton.IsEnabled = !busy;
         BusyBar.Visibility = (busy || s.State is HostState.Starting or HostState.Stopping)
             ? Visibility.Visible
@@ -391,6 +408,10 @@ public partial class MainWindow : Window
         RefreshButton.IsEnabled = !value;
         PrimaryActionButton.IsEnabled = !value;
         MoreActionsButton.IsEnabled = !value;
+        if (!value && currentSnapshot != null)
+        {
+            ApplySnapshot(currentSnapshot);
+        }
     }
 
     void ShowFeedback(string message)

@@ -12,6 +12,7 @@ public sealed class SessionGuard : IDisposable
     private readonly Timer expiryTimer;
     private bool disposed;
     private long operation;
+    private int consecutiveHeartbeatFailures;
     public SessionGuard(ICatalogApi api, string requiredRole, TimeSpan? heartbeat = null)
     {
         if (requiredRole is not ("admin" or "merchant")) throw new ArgumentException("Unsupported desktop role.");
@@ -47,12 +48,30 @@ public sealed class SessionGuard : IDisposable
     }
     private void Notify() => Dispatch(() => Changed?.Invoke(this, EventArgs.Empty));
     private void Clear(string? error = null)
-    { operation++; Generation++; Current = null; expiryTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); IsBusy = false; IsSuspended = false; Error = error; Notify(); }
-    private async void Tick()
+    { operation++; Generation++; Current = null; expiryTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); IsBusy = false; IsSuspended = false; consecutiveHeartbeatFailures = 0; Error = error; Notify(); }
+    private async void Tick() => await HeartbeatOnceAsync();
+    internal async Task HeartbeatOnceAsync()
     {
         if (Current is null || disposed) return;
         if (Current.ExpiresAt <= DateTimeOffset.UtcNow) { Clear("انتهت الجلسة. سجل الدخول مجددًا."); return; }
-        if (!IsBusy && !IsSuspended) await RevalidateAsync();
+        if (IsBusy || IsSuspended) return;
+        var stamp = new SessionStamp(Current, Generation); var ticket = operation;
+        try
+        {
+            var identity = await Api.MeAsync(stamp.Session.Token);
+            if (!Owns(stamp) || ticket != operation) return;
+            if (!IdentityMatches(stamp.Session, identity) || stamp.Session.ExpiresAt <= DateTimeOffset.UtcNow)
+            { Clear("انتهت صلاحية الوصول. سجل الدخول مجددًا."); return; }
+            consecutiveHeartbeatFailures = 0;
+        }
+        catch (Exception ex)
+        {
+            if (!Owns(stamp) || ticket != operation) return;
+            if (HandleDenied(ex, stamp)) return;
+            consecutiveHeartbeatFailures++;
+            if (consecutiveHeartbeatFailures >= 3)
+            { IsSuspended = true; Generation++; Error = SafeError(ex); Notify(); }
+        }
     }
     public SessionStamp? Capture()
     {
@@ -120,7 +139,7 @@ public sealed class SessionGuard : IDisposable
             if (!Owns(stamp) || ticket != operation) return false;
             if (!IdentityMatches(stamp.Session, identity) || stamp.Session.ExpiresAt <= DateTimeOffset.UtcNow)
             { Clear("انتهت صلاحية الوصول. سجل الدخول مجددًا."); return false; }
-            IsBusy = false; IsSuspended = false; Error = null; Notify(); return true;
+            IsBusy = false; IsSuspended = false; consecutiveHeartbeatFailures = 0; Error = null; Notify(); return true;
         }
         catch (Exception ex)
         {

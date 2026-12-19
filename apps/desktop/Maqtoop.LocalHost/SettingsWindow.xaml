@@ -9,6 +9,7 @@
         Background="{StaticResource SurfaceCanvas}"
         Foreground="{StaticResource InkPrimary}"
         UseLayoutRounding="True">
+  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
   <Border Margin="18" Background="{StaticResource SurfaceCard}"
           BorderBrush="{StaticResource BorderSubtle}" BorderThickness="1"
           CornerRadius="14" Padding="22">
@@ -49,4 +50,5 @@
       </StackPanel>
     </StackPanel>
   </Border>
+  </ScrollViewer>
 </Window>

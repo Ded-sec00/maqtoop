@@ -17,6 +17,11 @@ public sealed partial class InterfaceWindow
     bool deskCompact;
     bool deskRefreshFailed;
     bool deskCommerceFailed, deskStockFailed, deskAccountsFailed;
+    int deskFontSize = 14;
+    int deskPageSize = 10;
+    int deskPrefsRevision;
+    string? deskPrefsUpdatedAt;
+    bool scaleDeskFont;
     string? deskOrder;
     string? deskAccount;
     string? deskMerchant;
@@ -28,7 +33,7 @@ public sealed partial class InterfaceWindow
     static Brush Paint(string hex) => new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
     TextBlock Caption(string text, double size=14, string color=Ink, bool bold=false) => new()
     {
-        Text=text, FontFamily=arabic, FontSize=size, Foreground=Paint(color),
+        Text=text, FontFamily=arabic, FontSize=scaleDeskFont ? Math.Clamp(size + (deskFontSize - 14), 10, 30) : size, Foreground=Paint(color),
         TextWrapping=TextWrapping.Wrap, VerticalAlignment=VerticalAlignment.Center,
         FontWeight=bold?FontWeights.Bold:FontWeights.Normal
     };
@@ -62,7 +67,7 @@ public sealed partial class InterfaceWindow
     }
     TextBox DeskInput(string name,string text="")
     {
-        var field=new TextBox { Text=text, FontFamily=arabic, FontSize=14, Background=Brushes.White, Foreground=Paint(Ink),
+        var field=new TextBox { Text=text, FontFamily=arabic, FontSize=scaleDeskFont ? deskFontSize : 14, Background=Brushes.White, Foreground=Paint(Ink),
             BorderBrush=Paint("#D2D5DD"), BorderThickness=new Thickness(1), Padding=new Thickness(10,4,10,4), MinHeight=37, VerticalContentAlignment=VerticalAlignment.Center,
             ToolTip=name, MaxLength=500 };
         AutomationProperties.SetName(field,name);
@@ -84,9 +89,11 @@ public sealed partial class InterfaceWindow
     {
         deskOrder=deskMerchant=deskAccount=expandedDesk=null;
         deskMenuOffset=0;
-        deskRevisions.Clear();draftRetries.Clear();
+        deskRevisions.Clear();draftRetries.Clear();deskSavedSnapshots.Clear();
         deskOffsets.Clear();deskQueries.Clear();deskInputs.Clear();deskFilters.Clear();
         deskRefreshFailed=deskCommerceFailed=deskAccountsFailed=deskStockFailed=false;
+        deskFontSize=14;deskPageSize=10;deskPrefsRevision=0;deskPrefsUpdatedAt=null;
+        ClearDeskOps();
         pendingDeskMessage=null;deskCount=0;
         deskSheet=null;deskBody=null;
         if(deskReference!=null)
@@ -211,6 +218,7 @@ public sealed partial class InterfaceWindow
     async Task RefreshDesk()
     {
         if(liveGuard?.Capture() is not {} stamp)return;
+        ResetDeskOpsCaches();
         await RefreshAdminLiveAsync();
         if(liveGuard.IsCurrent(stamp)&&DeskTitles.ContainsKey(current))MountDesk();
     }
@@ -226,6 +234,9 @@ public sealed partial class InterfaceWindow
         root.Resources.MergedDictionaries.Add(new ResourceDictionary {Source=new Uri("/Maqtoop.Admin;component/Workspace/DeskTheme.xaml",UriKind.Relative)});
         DockTo(root,DeskRail(deskCompact||ActualWidth<900),Dock.Right);
         DockTo(root,DeskHeader(),Dock.Top);
+        scaleDeskFont=true;
+        try
+        {
         var body=new StackPanel {Margin=new Thickness(20,14,20,18)};
         var scroll=new ScrollViewer {Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
         deskBody=scroll;
@@ -258,5 +269,7 @@ public sealed partial class InterfaceWindow
             body.Children.Add(links);
         }
         DeskContent(body);
+        }
+        finally { scaleDeskFont=false; }
     }
 }

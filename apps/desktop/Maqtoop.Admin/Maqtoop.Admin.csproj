@@ -12,6 +12,7 @@
   <ItemGroup>
     <ProjectReference Include="../Maqtoop.Desktop.Core/Maqtoop.Desktop.Core.csproj"/>
     <ProjectReference Include="../Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj"/>
+    <InternalsVisibleTo Include="Maqtoop.Desktop.Tests"/>
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets/Mascot.jpg;Assets/Mascot.path" />
