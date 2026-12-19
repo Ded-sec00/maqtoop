@@ -15,11 +15,14 @@ $runtime = Join-Path ([IO.Path]::GetFullPath($StagingRoot)) 'runtime'
 if (Test-Path -LiteralPath $runtime) { throw 'Use a fresh runtime staging directory.' }
 $node = Join-Path $NodeDirectory 'node.exe'
 $nodeLicense = Join-Path $NodeDirectory 'LICENSE'
+if (!(Test-Path -LiteralPath $nodeLicense -PathType Leaf)) {
+    throw "NodeDirectory must contain the LICENSE file from the official Node.js Windows distribution."
+}
 $signature = Get-AuthenticodeSignature -LiteralPath $node
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'OpenJS') {
     throw 'The demo needs a signed official Node.js Windows build.'
 }
-$versionArch = & $node -p 'process.version + " " + process.arch'
+$versionArch = & $node -p "process.version + ' ' + process.arch"
 $backend = Join-Path $repo 'backend'
 if ($Architecture -eq 'x86') {
     if ($LASTEXITCODE -or $versionArch -notmatch '^v22\.\d+\.\d+ ia32$') { throw 'Use Node.js 22 LTS Windows x86.' }

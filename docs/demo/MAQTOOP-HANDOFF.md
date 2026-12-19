@@ -46,7 +46,7 @@ node --test scripts/ci/admin-drafts.test.mjs scripts/ci/local-host.test.mjs
 
 ```powershell
 $staging = Join-Path (Get-Location) '.tools/handoff-stage'
-& ./scripts/release/stage-demo-runtime.ps1 -NodeDirectory 'C:\Program Files\nodejs' -StagingRoot $staging
+& ./scripts/release/stage-demo-runtime.ps1 -NodeDirectory 'C:\Tools\node-v24-win-x64' -StagingRoot $staging
 & ./scripts/release/build-demo-installers.ps1 -LocalSuite -StagingRoot $staging -OutputDirectory (Join-Path $staging 'installers') -InnoCompiler 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 node scripts/release/verify-local-demo.mjs (Join-Path $staging 'runtime') (Join-Path $staging 'evidence')
 ```
