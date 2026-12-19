@@ -75,3 +75,18 @@ test('build-demo-installers publishes LocalHost for -LocalSuite', () => {
   assert.match(ps1, /LocalHost/);
   assert.match(ps1, /Maqtoop-Local-Suite-x64/);
 });
+
+test('local-demo surfaces MIGRATION_FAILED, stage script includes ops modules, and desktop demo allows merchant workspace', () => {
+  const localDemo = fs.readFileSync(path.join(repoRoot, 'backend/local-demo.mjs'), 'utf8');
+  assert.match(localDemo, /new DemoError\('MIGRATION_FAILED'/);
+  assert.match(localDemo, /'MIGRATION_FAILED'/);
+
+  const stagePs1 = fs.readFileSync(path.join(repoRoot, 'scripts/release/stage-demo-runtime.ps1'), 'utf8');
+  assert.match(stagePs1, /'backup\.mjs'/);
+  assert.match(stagePs1, /'ops-routes\.mjs'/);
+
+  const serverJs = fs.readFileSync(path.join(repoRoot, 'backend/server.mjs'), 'utf8');
+  assert.match(serverJs, /workspace\\\//);
+  assert.match(serverJs, /notifications\\\/read\$/);
+  assert.match(serverJs, /createOpsRoutes/);
+});

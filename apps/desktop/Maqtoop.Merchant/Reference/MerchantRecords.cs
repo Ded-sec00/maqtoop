@@ -44,8 +44,8 @@ public sealed partial class InterfaceWindow
     {
         if(merchantOps==null){ShowLiveMessage("تعذّر الحفظ","حدّث بيانات الفرع أولًا.");return;}
         var child=previous==null?null:Window.GetWindow(previous);
-        if(child!=null && child!=this)child.Close();
-        ConfirmStock(data,label,summary,operations:true);
+        if(child==this)child=null;
+        ConfirmStock(data,label,summary,operations:true,owner:child,onSuccess:()=>{if(child is {IsVisible:true})child.Close();});
     }
 
     FrameworkElement FundsPage()

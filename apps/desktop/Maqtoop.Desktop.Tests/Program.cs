@@ -29,6 +29,7 @@ internal static class Program
                     await StateTests.Run();
                     await MerchantWarrantyTests.Run();
                     await AdminWarrantyTests.Run();
+                    await CompletionTests.Run();
                     if (args.Length == 0) await LiveTests.Run();
                 }
             }

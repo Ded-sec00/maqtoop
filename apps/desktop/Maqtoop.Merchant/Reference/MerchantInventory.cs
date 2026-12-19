@@ -143,7 +143,9 @@ public sealed partial class InterfaceWindow
                 var stale=r["stale"]?.GetValue<bool>()==true;
                 var line=counting?$"المسجل {Units(r,"expected")} · الفعلي {Units(r)} · {Difference(Units(r)-Units(r,"expected"))}":
                     "من "+BranchName(Cell(r,"from"))+" إلى "+BranchName(Cell(r,"to"))+" · "+Units(r)+" قطعة";
-                var desc=Cell(r,"product")+"  ·  دفعة "+Cell(r,"batch")[..8]+"  ·  "+line+"\n"+RegisterTime(r)+"  ·  "+Cell(r,"creator")+"  ·  "+Cell(r,"reason");
+                var rawBatch=Cell(r,"batch");
+                var shortBatch=rawBatch.Length<=8?rawBatch:rawBatch[..8];
+                var desc=Cell(r,"product")+"  ·  دفعة "+shortBatch+"  ·  "+line+"\n"+RegisterTime(r)+"  ·  "+Cell(r,"creator")+"  ·  "+Cell(r,"reason");
                 var actions=new WrapPanel();
                 void Decision(string label,string action,bool primary=false)
                 {
@@ -225,7 +227,7 @@ public sealed partial class InterfaceWindow
             " قطعة) مرة واحدة. تأكد من مطابقته للموجود أو نفّذ جردًا لتسوية الفرق.",true);
     }
 
-    void ConfirmStock(JsonObject body,string label,string summary,bool inputRequired=false,bool operations=false)
+    void ConfirmStock(JsonObject body,string label,string summary,bool inputRequired=false,bool operations=false,Window? owner=null,Action? onSuccess=null)
     {
         var branch=liveSelectedBranch;
         var stamp=liveGuard?.Capture();
@@ -233,7 +235,7 @@ public sealed partial class InterfaceWindow
         bool assigning=Cell(body,"action")=="assign";
         string field=assigning?"اسم الصنف":"ملاحظة القرار";
         var input=TradeInput(field);input.MaxLength=assigning?160:300;
-        var dialog=new Window{Owner=this,Title=label,Width=510,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner};
+        var dialog=new Window{Owner=owner??this,Title=label,Width=510,SizeToContent=SizeToContent.Height,WindowStartupLocation=WindowStartupLocation.CenterOwner};
         var error=TradeText("",11,true,Wine);
         var save=SettingsAction("تأكيد العملية",null,true);
         var content=TradeStack(TradeText(branch.Label,13,true),TradeText(summary,12),inputRequired?TradeStack(TradeText(field+" (مطلوب)"),input):new Border(),
@@ -271,6 +273,7 @@ public sealed partial class InterfaceWindow
             }
             if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=branch.Id)return;
             if(dialog.IsVisible)dialog.Close();
+            onSuccess?.Invoke();
             if(!operations)stockNotice="تم الحفظ · "+label;
             await RefreshMerchantLiveAsync();
         };

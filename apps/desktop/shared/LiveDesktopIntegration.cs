@@ -89,6 +89,8 @@ public sealed partial class InterfaceWindow
     JsonObject liveDraftContent = new();
     readonly Dictionary<string, BitmapSource> liveDraftImages = new();
     WriteIntent? livePendingMerchantWrite;
+    string? liveSavedMerchantPayloadJson;
+    string? liveMerchantPriceError;
     string? liveMerchantConflictMessage;
 #endif
 
@@ -626,6 +628,28 @@ public sealed partial class InterfaceWindow
             Canvas.SetRight(bar, canvas.Width - 650);
             Canvas.SetTop(bar, 82);
             canvas.Children.Add(bar);
+            if (liveEditingDraft?.State == "pending_review")
+            {
+                var withdrawBtn = new Button
+                {
+                    Content = "سحب من المراجعة",
+                    Height = 32,
+                    Padding = new Thickness(12, 4, 12, 4),
+                    FontFamily = arabic,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Background = Brushes.White,
+                    Foreground = ColorBrush("#AB142A"),
+                    BorderBrush = ColorBrush("#F3C7CE"),
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand
+                };
+                System.Windows.Automation.AutomationProperties.SetName(withdrawBtn, "سحب من المراجعة");
+                withdrawBtn.Click += async (_, _) => await RunLiveActionAsync(WithdrawMerchantLiveDraftAsync);
+                Canvas.SetLeft(withdrawBtn, 234);
+                Canvas.SetTop(withdrawBtn, 84.89);
+                canvas.Children.Add(withdrawBtn);
+            }
         }
 #endif
     }
@@ -798,6 +822,7 @@ public sealed partial class InterfaceWindow
                 var stateLbl = d.State switch
                 {
                     "pending_review" => "بانتظار المراجعة",
+                    "approved" => "معتمدة",
                     "changes_requested" => "مطلوب تعديل",
                     "rejected" => "مرفوضة",
                     "withdrawn" => "مسحوبة",

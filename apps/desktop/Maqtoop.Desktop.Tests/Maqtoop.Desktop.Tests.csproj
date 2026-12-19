@@ -9,5 +9,6 @@
   <ItemGroup>
     <ProjectReference Include="../Maqtoop.Admin/Maqtoop.Admin.csproj" />
     <ProjectReference Include="../Maqtoop.Merchant/Maqtoop.Merchant.csproj" />
+    <ProjectReference Include="../Maqtoop.LocalHost/Maqtoop.LocalHost.csproj" />
   </ItemGroup>
 </Project>

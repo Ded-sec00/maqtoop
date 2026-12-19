@@ -282,16 +282,20 @@ public sealed partial class InterfaceWindow
         panel.Children.Add(DashboardText(label, 11, true));
         var input = new TextBox
         {
-            MaxLength = length, FontSize = 11, Background = Brushes.Transparent,
-            Padding = latin ? new Thickness(8, 0, 28, 0) : new Thickness(28, 0, 8, 0),
+            MaxLength = length, FontSize = 11, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+            Padding = new Thickness(8, 0, 8, 0),
             FlowDirection = latin ? FlowDirection.LeftToRight : FlowDirection.RightToLeft,
-            TextAlignment = latin ? TextAlignment.Right : TextAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center
+            TextAlignment = latin ? TextAlignment.Left : TextAlignment.Right, VerticalContentAlignment = VerticalAlignment.Center
         };
         AutomationProperties.SetName(input, label);
         var symbol = DashboardIcon(icon, "#627187", 13);
-        symbol.HorizontalAlignment = HorizontalAlignment.Left;
-        symbol.Margin = new Thickness(8, 0, 0, 0);
+        symbol.Margin = new Thickness(8, 0, 8, 0);
+        symbol.VerticalAlignment = VerticalAlignment.Center;
         var overlay = new Grid();
+        overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        overlay.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(input, 0);
+        Grid.SetColumn(symbol, 1);
         overlay.Children.Add(input);
         overlay.Children.Add(symbol);
         panel.Children.Add(SettingsField(overlay, white: true));

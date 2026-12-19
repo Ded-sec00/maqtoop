@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj" />
+    <InternalsVisibleTo Include="Maqtoop.Desktop.Tests" />
   </ItemGroup>
   <ItemGroup>
     <Page Include="../shared/Views/ReferenceIcons.xaml" Link="Views/ReferenceIcons.xaml" />

@@ -57,7 +57,7 @@ public sealed partial class InterfaceWindow
         block.Children.Add(tabs);block.Children.Add(table);block.Children.Add(foot);
         int page=deskFilters.GetValueOrDefault(key+"/page"), selected=deskFilters.GetValueOrDefault(key), sort=-1;
         bool reverse=false;
-        const int size=10;
+        int size=Math.Clamp(deskPageSize,5,100);
         void Row(string[] cells,int index)
         {
             var grid=new Grid();
@@ -194,8 +194,12 @@ public sealed partial class InterfaceWindow
         {
             case "A08":DeskCatalog(body);break;
             case "A09":DeskReview(body);break;
-            case "A02":case "A28":case "A36":
+            case "A02":case "A36":
                 DeskOverview(body);DeskOrders(body);break;
+            case "A28":
+                DeskOverview(body);DeskOrders(body);
+                Act("الكشوف والتقارير المالية",()=>Navigate("A77"),"chart");
+                break;
             case "A03":
                 if(localDemoMode)Act("إجراءات بصلاحية خاصة",()=>HandleLiveAdminAction(default,"إجراءات بصلاحية خاصة"));
                 DeskOrders(body);break;
@@ -212,6 +216,7 @@ public sealed partial class InterfaceWindow
                 }
                 break;
             case "A06":case "A07":case "A53":case "A54":case "A57":case "A59":
+                if(current=="A59")DeskSkuMappingsPanel(body);
                 if(deskStockFailed)break;
                 var offers=liveOffers.Where(o=>current!="A59"||deskMerchant==null||o.MerchantId==deskMerchant).ToList();
                 DeskTable(body,"عروض الفروع ومخزونها المتاح للمراجعة","الصنف|التاجر|الفرع|التوريد|المخزون|الحالة",
@@ -225,7 +230,7 @@ public sealed partial class InterfaceWindow
                     },"مقارنة العدّ",["الكل","مؤهل","موقوف"]);
                 break;
             case "A11":case "A12":
-                Act("إضافة تاجر",ShowAdminOnboardingDialog);
+                Act("إضافة تاجر وتفويض فرع",()=>ShowAdminOnboardingDialog(preselectedMerchantId: deskMerchant));
                 var m=liveMerchants.FirstOrDefault(x=>x.Id==deskMerchant);
                 if(current=="A12"&&m!=null)DeskDetail(body,m.Label,("المعرف",m.Id),("العروض",deskStockFailed?"—":liveOffers.Count(o=>o.MerchantId==m.Id).ToString()));
                 DeskTable(body,"التجار","اسم التاجر|المرجع|العروض",liveMerchants.Select(x=>new[]{x.Label,x.Id,deskStockFailed?"—":liveOffers.Count(o=>o.MerchantId==x.Id).ToString()}),
@@ -233,7 +238,13 @@ public sealed partial class InterfaceWindow
             case "A14":case "A29":case "A46":case "A60":case "A78":
                 if(deskAccountsFailed)break;
                 var people=liveAccounts.Where(x=>current=="A46" || (current is "A14" or "A60"? x.Role=="customer":x.Role=="admin")).ToList();
-                if(current=="A46")Act("مراجعة سجل التدقيق",()=>_ = ShowAuditDialogAsync(),"clipboard");
+                if(current=="A14")Act("إضافة حساب عميل / مستخدم",()=>ShowAdminOnboardingDialog("customer"));
+                if(current=="A29")Act("إضافة حساب موظف إدارة",()=>ShowAdminOnboardingDialog("admin"));
+                if(current=="A46")
+                {
+                    Act("إضافة حساب / تفويض فرع",()=>ShowAdminOnboardingDialog());
+                    Act("مراجعة سجل التدقيق",()=>_ = ShowAuditDialogAsync(),"clipboard");
+                }
                 if(current is "A60" or "A78" && acc!=null && people.Contains(acc))
                     DeskDetail(body,Person(acc),("اسم الحساب",acc.LoginName),("الحالة",acc.Active?"نشط":"معطل"));
                 DeskTable(body,"حسابات المستخدمين","الاسم|الدور|الحساب|الحالة",
@@ -245,26 +256,38 @@ public sealed partial class InterfaceWindow
                     },current=="A46"?"تغيير الحالة":"عرض",["الكل","نشط","معطل"]);
                 break;
             case "A20":case "A21":case "A74":
+                if(current=="A74")DeskWithdrawalsPanel(body);
                 if(!deskCommerceFailed)DeskTable(body,"بيانات الطلبات حسب التاجر","الطلب|التاجر|الدفع|السعر|مستحق الطلب|التحصيل عند التسليم",
                     liveAdminOrders.Select(o=>new[]{ValueOf(o,"orderId"),ValueOf(o,"merchantName"),ValueOf(o,"paymentMethod"),ValueOf(o,"price"),ValueOf(o,"payable"),ValueOf(o,"codDueYer")}),
                     i=>{deskOrder=ValueOf(liveAdminOrders[i],"orderId");Navigate("A04");});
                 break;
             case "A62":
+                Act("إضافة حساب مندوب",()=>ShowAdminOnboardingDialog("courier"));
                 if(!deskCommerceFailed)DeskTable(body,"مندوبو التوصيل","المندوب|الحساب|الحالة|الطلبات المسندة",
                     liveAdminCouriers.Select(o=>new[]{ValueOf(o,"displayName"),ValueOf(o,"login"),o["active"]?.GetValue<bool>()==true?"نشط":"معطّل",
                         liveAdminOrders.Count(r=>ValueOf(r,"courierLogin")==ValueOf(o,"login")).ToString()}));
                 break;
-            case "A31":Act("فتح سجل التدقيق",()=>_ = ShowAuditDialogAsync(),"clipboard");break;
+            case "A31":
+                Act("فتح سجل التدقيق",()=>_ = ShowAuditDialogAsync(),"clipboard");
+                Act("محرر الأدوار والصلاحيات",()=>Navigate("A82"),"shield");
+                break;
+            case "A32":DeskPreferencesPanel(body);break;
             case "A34":
                 if(localDemoMode)Act("فواتير البيع الحضوري",()=>_ = ShowLocalAdminInvoicesAsync(),"receipt");
                 DeskOrders(body);break;
             case "A37":case "A64":Act("سياسة التوصيل",ShowDeliveryPolicyDialog,"route");break;
             case "A48":DeskChat(body);break;
+            case "A50":case "A86":DeskRestoreDrillsPanel(body,current=="A86");break;
             case "A58":
                 if(liveSelectedAdminDraft!=null)Act("مراجعة المنتج والضمان",()=>ShowAdminWarrantyAndReviewDialog(liveSelectedAdminDraft),"shield");
                 else Act("اختيار منتج من الكتالوج",()=>Navigate("A08"),"box");
                 break;
+            case "A18":case "A65":DeskTicketsPanel(body,current=="A65");break;
+            case "A77":DeskReportsPanel(body);break;
+            case "A82":DeskPermissionsPanel(body);break;
         }
+        if(current is "A16" or "A58" or "A64" or "A76" or "A05" or "A07" or "A13" or "A17" or "A19" or "A25" or "A26" or "A27" or "A30" or "A33" or "A35" or "A38" or "A45" or "A47" or "A49" or "A51" or "A52" or "A56" or "A66" or "A67" or "A68" or "A71" or "A72" or "A73" or "A80" or "A81" or "A83" or "A84" or "A85")
+            DeskScreenOpsPanel(body,current);
         if(DeskForms.TryGetValue(current,out var form))DeskEditor(body,form);
     }
 }

@@ -33,7 +33,8 @@ public sealed partial class InterfaceWindow
                 TradeLink("تتبّع القطع","M54"),TradeLink("المخزون","M18"))));
     }
 
-    static string SerialLabel(string serial)=> "•••• "+serial[^4..];
+    internal static string SerialLabel(string? serial) =>
+        string.IsNullOrWhiteSpace(serial) ? "—" : "•••• " + (serial.Length <= 4 ? serial : serial[^4..]);
     FrameworkElement SerialPage()
     {
         var entry=TradeInput("IMEI أو الرقم التسلسلي");

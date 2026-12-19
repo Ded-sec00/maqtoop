@@ -277,7 +277,7 @@ public sealed partial class InterfaceWindow
         body.Children.Add(error); body.Children.Add(summary); body.Children.Add(buttons);
         var dialog = new Window
         {
-            Owner = this, Title = title, Content = new ScrollViewer { Content = body },
+            Owner = this, Title = title, Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
             Width = 550, Height = 620, FontFamily = arabic,
             WindowStartupLocation = WindowStartupLocation.CenterOwner
         };

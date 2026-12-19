@@ -43,8 +43,9 @@ internal partial class LocalDemoSetupWindow : Window
     {
         InitializeComponent();
         FontFamily = font;
-        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
-        MaxHeight = SystemParameters.WorkArea.Height;
+        Width = Math.Min(Width, Math.Max(320, SystemParameters.WorkArea.Width - 24));
+        MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height - 24);
+        SizeChanged += (_, _) => RecenterInWorkArea();
         Loaded += async (_, _) => await PrepareAsync(prepare);
         Closing += (_, e) => { if (creating) e.Cancel = true; };
         Closed += (_, _) => ClearPasswords();
@@ -75,6 +76,14 @@ internal partial class LocalDemoSetupWindow : Window
         {
             ShowStartupError("افتح إدارة مقطوب أولًا لإنشاء حساب المدير وحساب التاجر ثم أعد المحاولة.");
         }
+        catch (InvalidOperationException ex) when (ex.Message == "DISK_SPACE_LOW")
+        {
+            ShowStartupError("مساحة التخزين المتاحة أقل من 512 ميجابايت. وفّر مساحة ثم أعد المحاولة.");
+        }
+        catch (InvalidOperationException ex) when (ex.Message == "MIGRATION_FAILED")
+        {
+            ShowStartupError("فشل ترحيل قاعدة البيانات المحلية. تحقّق من نسخة التشغيل دون حذف بياناتك.");
+        }
         catch (FileNotFoundException)
         {
             ShowStartupError("تعذر العثور على ملفات التشغيل المحلي. ثبّت نسخة الإدارة التجريبية ثم أعد فتح التطبيق.");
@@ -88,6 +97,17 @@ internal partial class LocalDemoSetupWindow : Window
             StartupProgress.Visibility = Visibility.Collapsed;
             Closed -= CancelOnClose;
         }
+    }
+
+    void RecenterInWorkArea()
+    {
+        var workArea = SystemParameters.WorkArea;
+        if (ActualWidth > 0 && Left + ActualWidth > workArea.Right)
+            Left = Math.Max(workArea.Left, workArea.Right - ActualWidth);
+        if (ActualHeight > 0 && Top + ActualHeight > workArea.Bottom)
+            Top = Math.Max(workArea.Top, workArea.Bottom - ActualHeight);
+        if (ActualHeight > 0)
+            Top = Math.Max(workArea.Top, workArea.Top + (workArea.Height - ActualHeight) / 2);
     }
 
     void ShowStartupError(string message)

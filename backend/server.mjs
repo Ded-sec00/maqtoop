@@ -4,6 +4,7 @@ import pg from 'pg';
 import { createAuth, AuthError } from './auth.mjs';
 import { createCatalog } from './catalog.mjs';
 import { createDemoRoutes, customerWarrantyOrders } from './demo-routes.mjs';
+import { createOpsRoutes } from './ops-routes.mjs';
 
 const { Pool } = pg;
 const maximumBodyBytes = 32768;
@@ -177,6 +178,8 @@ export function createApi(config) {
     ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks,demo:catalogDemo}) : null;
   const merchantEnabled = config.catalog?.enabled === true && config.merchantOperations === true;
   const draftsEnabled = config.catalog?.enabled === true && config.adminDrafts === true;
+  const handleOps = catalogDemo || draftsEnabled
+    ? createOpsRoutes({ gateway, actorPool, configuredLogins: Object.keys(config.actors), testHooks: config.testHooks }) : null;
   const handleDemo = catalogDemo || merchantEnabled || draftsEnabled
     ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors),
         localDemo:catalogDemo && config.localDesktopDemo,merchantOnly:!catalogDemo, merchantEnabled, draftsEnabled}) : null;
@@ -213,7 +216,7 @@ export function createApi(config) {
         return;
       }
       if (config.localDesktopDemo && (request.method === 'POST' || request.method === 'PATCH')) {
-        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|drafts|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$|inventory\/|operations\/)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
+        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|drafts|ops|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$|inventory\/|operations\/|workspace\/|notifications\/read$)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
         if (!desktopOperation) {
           throw new HttpError(403, 'DEMO_OPERATION_DISABLED', 'هذا الإجراء خارج نطاق نسخة Windows التجريبية');
         }
@@ -226,6 +229,8 @@ export function createApi(config) {
       }
       const catalogResult = await handleCatalog?.(request,response,{requestId,readBody});
       if (catalogResult) {operation=catalogResult.operation;status=catalogResult.status;return;}
+      const opsResult = await handleOps?.(request, response, { requestId, readBody });
+      if (opsResult) { operation = opsResult.operation; status = opsResult.status; return; }
       const simulation = config.localDesktopDemo && request.method === 'POST' &&
         url.pathname.match(/^\/v1\/admin\/local-demo\/(payment|refund|remit)\/([^/]+)$/);
       if (simulation) {

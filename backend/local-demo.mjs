@@ -173,7 +173,11 @@ async function start() {
     databasePrepared = true;
     const serviceToken = secret();
     await withOwner(config, database, async client => {
-      await runMigrations(client, { root: runtime });
+      try {
+        await runMigrations(client, { root: runtime });
+      } catch (error) {
+        throw new DemoError('MIGRATION_FAILED', error?.message);
+      }
       await provisionRoles(client, database, config.roles, { localDemo: true });
       await client.query(`delete from purchase_api.http_session where login = 'mq_service'`);
       await client.query(`insert into purchase_api.http_session(token_hash, login, expires_at)
@@ -277,7 +281,7 @@ try {
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } else throw new DemoError('INVALID_INPUT');
 } catch (error) {
-  const safeCodes = ['INVALID_INPUT', 'ALREADY_INITIALIZED', 'STARTUP_FAILED', 'NOT_READY'];
+  const safeCodes = ['INVALID_INPUT', 'ALREADY_INITIALIZED', 'MIGRATION_FAILED', 'STARTUP_FAILED', 'NOT_READY'];
   const code = safeCodes.includes(error?.code) ? error.code : command === 'start' ? 'STARTUP_FAILED' : 'NOT_READY';
   process.stdout.write(`${JSON.stringify({ code })}\n`);
   process.exitCode = 1;

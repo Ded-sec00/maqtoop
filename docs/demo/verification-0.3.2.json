@@ -1,0 +1,40 @@
+{
+  "ok": true,
+  "architecture": "x64",
+  "counts": {
+    "accounts": 0,
+    "merchants": 0,
+    "branches": 0,
+    "products": 0,
+    "stock": 0,
+    "orders": 0,
+    "images": 0,
+    "drafts": 0
+  },
+  "migrations": 27,
+  "wizard": 1,
+  "phase1": 5,
+  "phase2": 2,
+  "posting": {
+    "screens": [
+      "A10",
+      "A23",
+      "A24",
+      "A54",
+      "A55",
+      "A61",
+      "A69",
+      "A70",
+      "A75",
+      "A78",
+      "A79"
+    ],
+    "stockVerified": true,
+    "ledgerVerified": true,
+    "concurrentReplay": true,
+    "unauthorizedDenied": true
+  },
+  "duplicateAdminRejected": true,
+  "unauthenticatedPublicationAndPosRejected": true,
+  "unrelatedMutationBlocked": true
+}

@@ -297,6 +297,10 @@ internal static class HandoverCycleTests
             merchantId = m["merchantId"]!.GetValue<string>();
             var br = await api.SendJsonAsync(token, CatalogIntents.CreateBranch(merchantId, "فرع حدة الرئيسي"));
             branchId = br["branchId"]!.GetValue<string>();
+            Step = "A11-read-branches-before-grant";
+            var availableBranches = await api.GetAdminBranchesAsync(token, merchantId);
+            Check(availableBranches.Items.Any(branch => branch.Id == branchId && branch.Label == "فرع حدة الرئيسي"));
+            Step = "A11-create-account-and-grant-branch";
             var id = await api.SendJsonAsync(token, CatalogIntents.CreateIdentity("merchant", "أحمد المورد", merchantId));
             var acc = await api.SendJsonAsync(token, CatalogIntents.CreateAccount(id["identityId"]!.GetValue<string>(), merchantLogin, merchantPass));
             await api.SendJsonAsync(token, CatalogIntents.GrantBranch(acc["id"]!.GetValue<string>(), branchId, 0, "تفويض بداية التشغيل"));
@@ -583,7 +587,15 @@ internal static class HandoverCycleTests
                 // Exercise the merchant's actual WPF cash button and printable receipt.
                 var openCash = merchantProbe.Window.Dispatcher.InvokeAsync(() => Click(merchantProbe.Window, "إتمام البيع النقدي"));
                 var cashDialog = await WaitForDialog(merchantProbe.Window, "إتمام البيع النقدي");
-                Click(cashDialog, "إتمام البيع النقدي");
+                Step = "cash-sale-preview-and-confirm";
+                var requestSale = cashDialog.Dispatcher.InvokeAsync(() => Click(cashDialog, "إتمام البيع النقدي"));
+                var confirmSale = await WaitForDialog(cashDialog, "معاينة وتأكيد البيع النقدي");
+                confirmSale.UpdateLayout();
+                Check(Descendants(confirmSale).OfType<TextBlock>().Any(t => t.Text.Contains("الإجمالي")));
+                CaptureDpis(confirmSale, captureDir, "merchant-cash-confirm", 96);
+                Click(confirmSale, "تأكيد البيع");
+                await requestSale.Task;
+                Step = "cash-invoice-print-preview";
                 var invoiceDialog = await WaitForDialog(merchantProbe.Window, "معاينة الطباعة");
                 Check(Descendants(invoiceDialog).OfType<TextBlock>().Any(t => t.Text.Trim() == $"الإجمالي   {59500.50m:#,##0.##} ر.ي"));
                 Check(Descendants(invoiceDialog).OfType<Button>().Any(b => AutomationProperties.GetName(b) == "طباعة الفاتورة" || b.Content as string == "طباعة الفاتورة"));
@@ -663,6 +675,7 @@ internal static class HandoverCycleTests
                 Step="render-admin-"+screen;
                 adminProbe.Navigate(screen);
                 await adminProbe.Window.Dispatcher.InvokeAsync(adminProbe.Window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+                if (adminProbe.ScreenId != screen) Step += "-actual-" + adminProbe.ScreenId;
                 Check(adminProbe.ScreenId==screen);
                 Check(!Descendants(adminProbe.Window).OfType<TextBlock>().Any(t=>t.Text.StartsWith("تعذّر تحميل بعض البيانات")||t.Text.StartsWith("تعذّر تحديث بيانات الإدارة")));
                 CaptureDpis(adminProbe.Window,captureDir,"screen-"+screen,96);

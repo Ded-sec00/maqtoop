@@ -23,7 +23,7 @@ public sealed partial class InterfaceWindow
             var result = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "admin", "pos"]);
             if (!liveGuard.IsCurrent(stamp)) return;
             var invoices = result["items"]!.AsArray().OfType<JsonObject>()
-                .Select(row => $"{row["id"]} · {row["title"]} · الفرع {row["branchId"]} · {row["total"]} ر.ي");
+                .Select(row => $"{row["id"]} · {row["title"]} · {(row["branchName"] ?? row["branchId"])} · {row["total"]} ر.ي · {(row["cashier"] ?? "—")}");
             ShowLiveMessage("فواتير البيع الحضوري", string.Join("\n", invoices.DefaultIfEmpty("لا توجد فواتير مسجلة.")));
         }
         catch (Exception ex)
@@ -41,13 +41,29 @@ public sealed partial class InterfaceWindow
         try
         {
             var token = stamp.Session.Token;
-            var merchants = await liveApi.GetMerchantsAsync(token);
+            var merchantsPage = await liveApi.GetMerchantsAsync(token);
             if (!liveGuard.IsCurrent(stamp)) return;
-            liveMerchants.Clear(); liveMerchants.AddRange(merchants.Items);
+            var allMerchants = merchantsPage.Items.ToList();
+            var merchantCursors = new HashSet<string>();
+            while (merchantsPage.HasMore && merchantsPage.NextCursor is { } mCursor && merchantCursors.Add(mCursor))
+            {
+                merchantsPage = await liveApi.GetMerchantsAsync(token, cursor: mCursor);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                allMerchants.AddRange(merchantsPage.Items);
+            }
+            liveMerchants.Clear(); liveMerchants.AddRange(allMerchants.DistinctBy(m => m.Id));
 
             var drafts = await liveApi.ListDraftsAsync(token, "admin", new DraftFilter(State: "all", Limit: 50));
             if (!liveGuard.IsCurrent(stamp)) return;
-            liveAdminDrafts.Clear(); liveAdminDrafts.AddRange(drafts.Items);
+            var allDrafts = drafts.Items.ToList();
+            var draftCursors = new HashSet<string>();
+            while (drafts.HasMore && drafts.NextCursor is { } dCursor && draftCursors.Add(dCursor))
+            {
+                drafts = await liveApi.ListDraftsAsync(token, "admin", new DraftFilter(State: "all", Limit: 50), dCursor);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                allDrafts.AddRange(drafts.Items);
+            }
+            liveAdminDrafts.Clear(); liveAdminDrafts.AddRange(allDrafts.DistinctBy(d => d.Id));
 
             try
             {
@@ -144,8 +160,11 @@ public sealed partial class InterfaceWindow
                 liveAdminCashSaleCount = sales["items"]?.AsArray().Count ?? 0;
             }
 
+            await RefreshAdminPreferencesAsync(stamp);
+            if (!liveGuard.IsCurrent(stamp)) return;
+
             deskRefreshFailed = false;
-            if (current is "A11" or "A08" or "A46" or "A02" or "A03" or "A06" or "A07" or "A09" or "A48") Navigate(current, false);
+            if (DeskTitles.ContainsKey(current) && current is "A11" or "A08" or "A46" or "A02" or "A03" or "A06" or "A07" or "A09" or "A28" or "A32" or "A48" or "A59" or "A74") Navigate(current, false);
         }
         catch (Exception ex)
         {
@@ -301,7 +320,163 @@ public sealed partial class InterfaceWindow
         }
     }
 
-    void ShowAdminOnboardingDialog()
+    async Task ShowAdminRevisionsDialogAsync(Draft draft)
+    {
+        if (liveGuard == null || liveApi == null) return;
+        var stamp = liveGuard.Capture();
+        if (stamp == null) return;
+        var revisions = new List<RevisionRecord>();
+        string? nextCursor = null;
+        var hasMore = false;
+        var root = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
+        var status = new TextBlock { Text = "جارٍ تحميل سجل النسخ…", TextWrapping = TextWrapping.Wrap, Foreground = ColorBrush("#535761"), Margin = new Thickness(0, 0, 0, 8) };
+        var revPicker = new ComboBox { DisplayMemberPath = "Revision", Margin = new Thickness(0, 4, 0, 6) };
+        var fromPicker = new ComboBox { DisplayMemberPath = "Revision", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0) };
+        var toPicker = new ComboBox { DisplayMemberPath = "Revision", MinWidth = 90, Margin = new Thickness(0, 0, 8, 0) };
+        var loadMoreBtn = new Button { Content = "تحميل نسخ إضافية", Padding = new Thickness(10, 5, 10, 5), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+        var openRevBtn = new Button { Content = "عرض النسخة", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 0) };
+        var compareBtn = new Button { Content = "مقارنة النسختين", Padding = new Thickness(10, 5, 10, 5), Background = ColorBrush("#e60022"), Foreground = Brushes.White };
+        var detailPanel = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        var imagesWrap = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+
+        root.Children.Add(new TextBlock { Text = $"{draft.Title} · v{draft.Version}/r{draft.Revision}", FontWeight = FontWeights.Bold, FontSize = 15, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
+        root.Children.Add(status);
+        root.Children.Add(new TextBlock { Text = "اختيار نسخة للعرض:" });
+        root.Children.Add(revPicker);
+        var revActions = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        revActions.Children.Add(openRevBtn);
+        revActions.Children.Add(loadMoreBtn);
+        root.Children.Add(revActions);
+        root.Children.Add(new TextBlock { Text = "مقارنة بين نسختين:", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 6, 0, 4) });
+        var cmpRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+        cmpRow.Children.Add(new TextBlock { Text = "من:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        cmpRow.Children.Add(fromPicker);
+        cmpRow.Children.Add(new TextBlock { Text = "إلى:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        cmpRow.Children.Add(toPicker);
+        cmpRow.Children.Add(compareBtn);
+        root.Children.Add(cmpRow);
+        root.Children.Add(detailPanel);
+        root.Children.Add(imagesWrap);
+
+        var scroll = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var dialog = new Window
+        {
+            Owner = this, Title = "سجل النسخ ومقارنة التغييرات", Content = scroll,
+            Width = 620, Height = 640, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+
+        void BindPickers()
+        {
+            var items = revisions.ToArray();
+            revPicker.ItemsSource = items;
+            fromPicker.ItemsSource = items;
+            toPicker.ItemsSource = items;
+            if (items.Length > 0)
+            {
+                if (revPicker.SelectedIndex < 0) revPicker.SelectedIndex = 0;
+                if (toPicker.SelectedIndex < 0) toPicker.SelectedIndex = 0;
+                if (fromPicker.SelectedIndex < 0) fromPicker.SelectedIndex = Math.Min(1, items.Length - 1);
+            }
+            loadMoreBtn.Visibility = hasMore ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        async Task LoadPageAsync(bool more)
+        {
+            if (!liveGuard.IsCurrent(stamp)) return;
+            try
+            {
+                var p = await liveApi.GetRevisionsAsync(stamp.Session.Token, "admin", draft.Id, more ? nextCursor : null);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                if (!more) revisions.Clear();
+                foreach (var item in p.Items)
+                    if (!revisions.Any(x => x.Revision == item.Revision)) revisions.Add(item);
+                hasMore = p.HasMore;
+                nextCursor = p.NextCursor;
+                BindPickers();
+                status.Foreground = ColorBrush("#535761");
+                status.Text = revisions.Count == 0 ? "لا توجد نسخ محفوظة." : $"تم تحميل {revisions.Count} نسخة.";
+            }
+            catch (Exception ex)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
+                status.Foreground = ColorBrush("#ab142a");
+                status.Text = ex.Message;
+            }
+        }
+
+        openRevBtn.Click += async (_, _) => await RunLiveActionAsync(async () =>
+        {
+            if (!liveGuard.IsCurrent(stamp) || revPicker.SelectedItem is not RevisionRecord sel) return;
+            detailPanel.Children.Clear(); imagesWrap.Children.Clear();
+            try
+            {
+                var full = await liveApi.GetRevisionAsync(stamp.Session.Token, "admin", draft.Id, sel.Revision);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                detailPanel.Children.Add(new TextBlock { Text = $"النسخة {full.Revision} · {full.CreatedAt.LocalDateTime:yyyy-MM-dd HH:mm}", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
+                if (full.Content != null)
+                {
+                    foreach (var kv in full.Content)
+                        detailPanel.Children.Add(new TextBlock { Text = $"{kv.Key}: {kv.Value}", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) });
+                }
+                foreach (var mid in full.MediaIds)
+                {
+                    var bytes = await liveApi.GetImageAsync(stamp.Session.Token, "admin", mid);
+                    if (!liveGuard.IsCurrent(stamp)) return;
+                    imagesWrap.Children.Add(new Image { Source = ImageUtil.FromBytes(bytes), Width = 140, Height = 110, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 8, 8) });
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
+                status.Foreground = ColorBrush("#ab142a");
+                status.Text = ex.Message;
+            }
+        });
+
+        compareBtn.Click += async (_, _) => await RunLiveActionAsync(async () =>
+        {
+            if (!liveGuard.IsCurrent(stamp) || fromPicker.SelectedItem is not RevisionRecord fromRev || toPicker.SelectedItem is not RevisionRecord toRev) return;
+            detailPanel.Children.Clear(); imagesWrap.Children.Clear();
+            try
+            {
+                var cmp = await liveApi.CompareAsync(stamp.Session.Token, "admin", draft.Id, fromRev.Revision, toRev.Revision);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                detailPanel.Children.Add(new TextBlock { Text = $"المقارنة من النسخة {fromRev.Revision} إلى {toRev.Revision}", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
+                var changes = cmp["changes"] as JsonArray;
+                if (changes == null || changes.Count == 0)
+                {
+                    detailPanel.Children.Add(new TextBlock { Text = "لا توجد تغييرات بين النسختين.", Foreground = ColorBrush("#535761") });
+                }
+                else
+                {
+                    foreach (var ch in changes.OfType<JsonObject>())
+                    {
+                        var field = ch["field"]?.ToString() ?? "";
+                        var before = ch["fromPresent"]?.GetValue<bool>() == false ? "غير موجود" : ch["from"]?.ToString() ?? "فارغ";
+                        var after = ch["toPresent"]?.GetValue<bool>() == false ? "غير موجود" : ch["to"]?.ToString() ?? "فارغ";
+                        detailPanel.Children.Add(new TextBlock { Text = $"• {field}: «{before}» ← «{after}»", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3) });
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
+                status.Foreground = ColorBrush("#ab142a");
+                status.Text = ex.Message;
+            }
+        });
+
+        loadMoreBtn.Click += async (_, _) => await RunLiveActionAsync(() => LoadPageAsync(true));
+        dialog.Loaded += async (_, _) => await LoadPageAsync(false);
+        ShowReferenceDialog(dialog);
+    }
+
+    sealed record AccountBranchAccessRow(string BranchId, string DisplayName, bool Active, int Version)
+    {
+        public string Label => $"{DisplayName} (#{BranchId}) · {(Active ? "مخوّل" : "غير مخوّل")} · v{Version}";
+    }
+
+    void ShowAdminOnboardingDialog(string defaultRole = "merchant", string? preselectedMerchantId = null)
     {
         if (liveGuard == null || liveApi == null) return;
         var root = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
@@ -316,7 +491,11 @@ public sealed partial class InterfaceWindow
         // 2. Create Branch
         root.Children.Add(new TextBlock { Text = "2) فتح فرع للتاجر", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 12, 0, 4) });
         var merchantCombo = new ComboBox { ItemsSource = liveMerchants.ToArray(), DisplayMemberPath = "Label", Margin = new Thickness(0, 0, 0, 6) };
-        if (liveMerchants.Count > 0) merchantCombo.SelectedIndex = 0;
+        if (liveMerchants.Count > 0)
+        {
+            var idx = preselectedMerchantId != null ? liveMerchants.FindIndex(x => x.Id == preselectedMerchantId) : 0;
+            merchantCombo.SelectedIndex = idx >= 0 ? idx : 0;
+        }
         var branchName = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6), ToolTip = "اسم الفرع" };
         var restaurantCheck = new CheckBox { Content = "نشاط مطعم (يدعم سياسة COD ضمن المسافة)", Margin = new Thickness(0, 0, 0, 6) };
         var createBranchBtn = new Button { Content = "إنشاء الفرع", Padding = new Thickness(10, 6, 10, 6), HorizontalAlignment = HorizontalAlignment.Left };
@@ -324,7 +503,8 @@ public sealed partial class InterfaceWindow
 
         // 3. Create Account + Grant Branch
         root.Children.Add(new TextBlock { Text = "3) إنشاء حساب دخول وتفويض فرع", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 12, 0, 4) });
-        var actorCombo = new ComboBox { ItemsSource = new[] { "merchant", "courier", "customer", "admin" }, SelectedIndex = 0, Margin = new Thickness(0, 0, 0, 6) };
+        var rolesList = new[] { "merchant", "courier", "customer", "admin" };
+        var actorCombo = new ComboBox { ItemsSource = rolesList, SelectedIndex = Math.Max(0, Array.IndexOf(rolesList, defaultRole)), Margin = new Thickness(0, 0, 0, 6) };
         var displayName = new TextBox { Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6), ToolTip = "الاسم الظاهر للمستخدم" };
         var loginBox = new TextBox { Padding = new Thickness(6), FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 0, 0, 6), ToolTip = "اسم الدخول (a-z0-9._+@-)" };
         var passBox = new PasswordBox { Padding = new Thickness(6), FlowDirection = FlowDirection.LeftToRight, Margin = new Thickness(0, 0, 0, 6), ToolTip = "كلمة المرور (12 حرفًا فأكثر)" };
@@ -342,12 +522,33 @@ public sealed partial class InterfaceWindow
         root.Children.Add(new TextBlock { Text = "الفرع المخول (للتاجر):", FontSize = 11, Foreground = ColorBrush("#626774") });
         root.Children.Add(branchCombo);
         root.Children.Add(createAccBtn);
+
+        // 4. Grant or Revoke Branch Access for Existing Merchant Account
+        root.Children.Add(new TextBlock { Text = "4) تفويض أو سحب فرع لحساب تاجر قائم", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 14, 0, 4) });
+        var merchantAccounts = liveAccounts.Where(a => a.Role == "merchant").ToArray();
+        var existingAccCombo = new ComboBox { ItemsSource = merchantAccounts, DisplayMemberPath = "LoginName", Margin = new Thickness(0, 0, 0, 6) };
+        if (merchantAccounts.Length > 0) existingAccCombo.SelectedIndex = 0;
+        var accessBranchCombo = new ComboBox { DisplayMemberPath = "Label", Margin = new Thickness(0, 0, 0, 6) };
+        var grantReasonBox = new TextBox { Text = "تفويض فرع من لوحة الإدارة", Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 6) };
+        var accessBtns = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var grantExistingBtn = new Button { Content = "منح صلاحية الفرع للحساب", Padding = new Thickness(10, 6, 10, 6), Background = ColorBrush("#e60022"), Foreground = Brushes.White, Margin = new Thickness(0, 0, 8, 0) };
+        var revokeExistingBtn = new Button { Content = "سحب صلاحية الفرع", Padding = new Thickness(10, 6, 10, 6) };
+        accessBtns.Children.Add(grantExistingBtn);
+        accessBtns.Children.Add(revokeExistingBtn);
+        root.Children.Add(new TextBlock { Text = "حساب التاجر القائم:", FontSize = 11, Foreground = ColorBrush("#626774") });
+        root.Children.Add(existingAccCombo);
+        root.Children.Add(new TextBlock { Text = "الفرع وحالة التفويض:", FontSize = 11, Foreground = ColorBrush("#626774") });
+        root.Children.Add(accessBranchCombo);
+        root.Children.Add(new TextBlock { Text = "سبب التعديل (مطلوب):", FontSize = 11, Foreground = ColorBrush("#626774") });
+        root.Children.Add(grantReasonBox);
+        root.Children.Add(accessBtns);
+
         root.Children.Add(status);
 
-        var scroll = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var scroll = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var dialog = new Window
         {
-            Owner = this, Title = "فتح حساب وفرع وتفويض صلاحية", Content = scroll, Width = 500, Height = 640,
+            Owner = this, Title = "فتح حساب وفرع وتفويض صلاحية", Content = scroll, Width = 520, Height = 640,
             FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
@@ -356,11 +557,77 @@ public sealed partial class InterfaceWindow
             var stamp = liveGuard.Capture();
             if (stamp == null || merchantCombo.SelectedItem is not OptionItem m) return;
             var p = await liveApi.GetAdminBranchesAsync(stamp.Session.Token, m.Id);
+            if (!liveGuard.IsCurrent(stamp)) return;
             branchCombo.ItemsSource = p.Items;
             if (p.Items.Count > 0) branchCombo.SelectedIndex = 0;
         }
+        async Task ReloadAccountAccessAsync()
+        {
+            var stamp = liveGuard.Capture();
+            if (stamp == null || existingAccCombo.SelectedItem is not AdminAccountItem acc)
+            {
+                accessBranchCombo.ItemsSource = Array.Empty<AccountBranchAccessRow>();
+                return;
+            }
+            var accessRes = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "admin", "accounts", acc.Id, "branches"]);
+            if (!liveGuard.IsCurrent(stamp)) return;
+            var names = new Dictionary<string, string>();
+            if (!string.IsNullOrWhiteSpace(acc.MerchantId))
+            {
+                var brPage = await liveApi.GetAdminBranchesAsync(stamp.Session.Token, acc.MerchantId);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                foreach (var b in brPage.Items) names[b.Id] = b.Label;
+            }
+            var rows = (accessRes["items"] as JsonArray)?.OfType<JsonObject>().Select(item =>
+            {
+                var bid = item["branchId"]!.GetValue<string>();
+                return new AccountBranchAccessRow(
+                    bid,
+                    names.GetValueOrDefault(bid, $"الفرع {bid}"),
+                    item["active"]?.GetValue<bool>() ?? false,
+                    item["version"]?.GetValue<int>() ?? 0);
+            }).ToArray() ?? [];
+            accessBranchCombo.ItemsSource = rows;
+            if (rows.Length > 0) accessBranchCombo.SelectedIndex = 0;
+        }
         merchantCombo.SelectionChanged += async (_, _) => { try { await ReloadBranchesForSelectedMerchant(); } catch { } };
+        existingAccCombo.SelectionChanged += async (_, _) => { try { await ReloadAccountAccessAsync(); } catch { } };
         _ = ReloadBranchesForSelectedMerchant();
+        _ = ReloadAccountAccessAsync();
+
+        async Task ApplyBranchAccessAsync(bool grant)
+        {
+            var stamp = liveGuard.Capture();
+            if (stamp == null || existingAccCombo.SelectedItem is not AdminAccountItem acc || accessBranchCombo.SelectedItem is not AccountBranchAccessRow br)
+            {
+                status.Foreground = ColorBrush("#ab142a");
+                status.Text = "اختر حساب تاجر وفرعًا أولًا.";
+                return;
+            }
+            var reason = grantReasonBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(reason))
+            {
+                status.Foreground = ColorBrush("#ab142a");
+                status.Text = "أدخل سبب التعديل.";
+                return;
+            }
+            try
+            {
+                var intent = grant
+                    ? CatalogIntents.GrantBranch(acc.Id, br.BranchId, br.Version, reason)
+                    : WriteIntent.New("POST", ["v1", "admin", "accounts", acc.Id, "branches", br.BranchId, "revoke"],
+                        new() { ["expectedVersion"] = br.Version, ["reason"] = reason });
+                await liveApi.SendJsonAsync(stamp.Session.Token, intent);
+                await ReloadAccountAccessAsync();
+                status.Foreground = ColorBrush("#137333");
+                status.Text = grant
+                    ? $"تم منح صلاحية {br.DisplayName} للحساب {acc.LoginName}."
+                    : $"تم سحب صلاحية {br.DisplayName} من الحساب {acc.LoginName}.";
+            }
+            catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
+        }
+        grantExistingBtn.Click += async (_, _) => await ApplyBranchAccessAsync(true);
+        revokeExistingBtn.Click += async (_, _) => await ApplyBranchAccessAsync(false);
 
         createMerchantBtn.Click += async (_, _) =>
         {
@@ -368,13 +635,18 @@ public sealed partial class InterfaceWindow
             if (stamp == null || string.IsNullOrWhiteSpace(merchantName.Text)) { status.Text = "أدخل اسم التاجر."; return; }
             try
             {
-                await liveApi.SendJsonAsync(stamp.Session.Token, CatalogIntents.CreateMerchant(merchantName.Text));
+                var created = await liveApi.SendJsonAsync(stamp.Session.Token, CatalogIntents.CreateMerchant(merchantName.Text));
+                var createdId = created["merchantId"]?.GetValue<string>();
                 await RefreshAdminLiveAsync();
-                merchantCombo.ItemsSource = liveMerchants.ToArray();
-                merchantCombo.SelectedIndex = liveMerchants.Count - 1;
+                var list = liveMerchants.ToArray();
+                merchantCombo.ItemsSource = list;
+                var idx = createdId != null ? Array.FindIndex(list, x => x.Id == createdId) : -1;
+                merchantCombo.SelectedIndex = idx >= 0 ? idx : Math.Max(0, list.Length - 1);
+                await ReloadBranchesForSelectedMerchant();
                 merchantName.Clear();
                 status.Foreground = ColorBrush("#137333");
                 status.Text = "تم إنشاء التاجر في PostgreSQL.";
+                status.BringIntoView();
             }
             catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
         };
@@ -394,6 +666,7 @@ public sealed partial class InterfaceWindow
                 await ReloadBranchesForSelectedMerchant();
                 status.Foreground = ColorBrush("#137333");
                 status.Text = $"تم فتح الفرع للتاجر {m.Label}.";
+                status.BringIntoView();
             }
             catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
         };
@@ -417,9 +690,13 @@ public sealed partial class InterfaceWindow
                 if (actorRole == "merchant" && branchCombo.SelectedItem is OptionItem br)
                     await liveApi.SendJsonAsync(stamp.Session.Token, CatalogIntents.GrantBranch(accountId, br.Id, 0, "تفويض عند إنشاء الحساب"));
                 await RefreshAdminLiveAsync();
+                var updatedMerchants = liveAccounts.Where(a => a.Role == "merchant").ToArray();
+                existingAccCombo.ItemsSource = updatedMerchants;
+                existingAccCombo.SelectedItem = updatedMerchants.FirstOrDefault(a => a.Id == accountId) ?? existingAccCombo.SelectedItem;
                 status.Foreground = ColorBrush("#137333");
                 status.Text = $"تم إنشاء الحساب {loginBox.Text.Trim()} ({actorRole}) وتفويضه بنجاح.";
                 loginBox.Clear(); displayName.Clear();
+                status.BringIntoView();
             }
             catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
         };
@@ -528,16 +805,21 @@ public sealed partial class InterfaceWindow
 
         var dialog = new Window
         {
-            Owner = this, Title = "مراجعة الصنف وخيارات الضمان والالتزام", Content = new ScrollViewer { Content = root },
+            Owner = this, Title = "مراجعة الصنف وخيارات الضمان والالتزام", Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
             Width = 600, Height = 720, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
 
-        void RefreshHeader()
+        void RefreshHeader(int? preserveOptionIndex = null)
         {
             header.Text = $"{currentDraft.Title} · {currentDraft.MerchantName ?? currentDraft.MerchantId} · الفرع {currentDraft.BranchId} · {currentDraft.State} · v{currentDraft.Version}/r{currentDraft.Revision}" + (currentDraft.Published ? " · مفعّل" : "");
+            var targetIdx = preserveOptionIndex ?? (optionCombo.SelectedItem as Maqtoop.Admin.WarrantyReviewOption)?.Index;
             options = Maqtoop.Admin.WarrantyReviewOption.ReadOptions(currentDraft.Content["warrantyOptions"], currentDraft.WarrantyApprovals);
             optionCombo.ItemsSource = options;
-            if (options.Count > 0) optionCombo.SelectedIndex = 0;
+            if (options.Count > 0)
+            {
+                var matched = targetIdx.HasValue ? options.ToList().FindIndex(o => o.Index == targetIdx.Value) : -1;
+                optionCombo.SelectedIndex = matched >= 0 ? matched : 0;
+            }
         }
 
         approveWarrantyBtn.Click += async (_, _) => await RunLiveActionAsync(async () =>
@@ -555,7 +837,7 @@ public sealed partial class InterfaceWindow
                 currentDraft = await liveApi.SendDraftAsync(stamp.Session.Token, intent);
                 if (!liveGuard.IsCurrent(stamp)) return;
                 liveSelectedAdminDraft = currentDraft;
-                RefreshHeader();
+                RefreshHeader(opt.Index);
                 await RefreshAdminLiveAsync();
                 status.Foreground = ColorBrush("#137333");
                 status.Text = "تم اعتماد خيار الضمان وتسجيله في PostgreSQL.";
@@ -571,14 +853,36 @@ public sealed partial class InterfaceWindow
             if (!TryParsePositiveAmount(rateBox.Text, out var rate) || string.IsNullOrWhiteSpace(skuNameBox.Text))
             { status.Foreground = ColorBrush("#ab142a"); status.Text = "أدخل اسم الصنف ونسبة العمولة."; return; }
             if (!TryParsePositiveAmount(currentDraft.Content["supplyAmount"]?.ToString() ?? "", out var supply) ||
-                !int.TryParse(currentDraft.Content["initialQuantity"]?.ToString(), out var qty) ||
+                !int.TryParse(NormalizeDecimalInput(currentDraft.Content["initialQuantity"]?.ToString() ?? ""), out var qty) ||
                 qty < 1 || string.IsNullOrWhiteSpace(currentDraft.MerchantId))
             {
+                status.Foreground = ColorBrush("#ab142a");
                 status.Text = "تأكد من سعر التوريد والكمية وهوية التاجر في المسودة.";
                 return;
             }
+            var completedOrders = 0;
+            decimal? reliabilityPct = null;
+            decimal? courierRoadKm = null;
+            if (localDemoMode)
+            {
+                if (!int.TryParse(NormalizeDecimalInput(orders.Text), out completedOrders) || completedOrders < 0)
+                { status.Foreground = ColorBrush("#ab142a"); status.Text = "أدخل عدد طلبات مكتملة صحيحًا (0 فأكثر)."; return; }
+                if (!string.IsNullOrWhiteSpace(reliability.Text))
+                {
+                    if (!decimal.TryParse(NormalizeDecimalInput(reliability.Text), System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var rel) || rel is < 0 or > 100)
+                    { status.Foreground = ColorBrush("#ab142a"); status.Text = "أدخل نسبة جاهزية صالحة بين 0 و 100."; return; }
+                    reliabilityPct = rel;
+                }
+                if (!string.IsNullOrWhiteSpace(courierKm.Text))
+                {
+                    if (!decimal.TryParse(NormalizeDecimalInput(courierKm.Text), System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out var cKm) || cKm < 0)
+                    { status.Foreground = ColorBrush("#ab142a"); status.Text = "أدخل مسافة طريق صالحة بالكيلومتر."; return; }
+                    courierRoadKm = cKm;
+                }
+            }
             if (!ShowReferencePrompt(dialog, "معاينة توثيق التزام المورد",
                 $"المورد: {currentDraft.MerchantName ?? currentDraft.MerchantId}\nالعرض: {supply} YER × كمية {qty}\nالعمولة: {rate}\nمرجع الاتفاق: {opt.Approval.AgreementRef}", "تأكيد") || !liveGuard.IsCurrent(stamp)) return;
+            var draftMutated = false;
             try
             {
                 var skuId = currentDraft.ProductSkuId;
@@ -588,6 +892,7 @@ public sealed partial class InterfaceWindow
                     if (!liveGuard.IsCurrent(stamp)) return;
                     skuId = skuRes["skuId"]!.GetValue<string>();
                     currentDraft = await liveApi.SendDraftAsync(stamp.Session.Token, CatalogIntents.LinkProduct(currentDraft.Id, currentDraft.Version, currentDraft.Revision, skuId));
+                    draftMutated = true;
                     if (!liveGuard.IsCurrent(stamp)) return;
                 }
                 var offerId = currentDraft.WarrantyCommitments.FirstOrDefault()?.OfferId;
@@ -611,11 +916,11 @@ public sealed partial class InterfaceWindow
                         ["offerId"] = offerId,
                         ["merchantRegisteredAt"] = new DateTimeOffset(registered.SelectedDate ?? DateTime.Today).ToUniversalTime().ToString("O"),
                         ["offerListedAt"] = DateTimeOffset.UtcNow.ToString("O"),
-                        ["completedOrders"] = int.Parse(orders.Text),
+                        ["completedOrders"] = completedOrders,
                         ["evidenceRef"] = opt.Approval.AgreementRef
                     };
-                    if (!string.IsNullOrWhiteSpace(reliability.Text)) evidence["reliabilityPercent"] = decimal.Parse(NormalizeDecimalInput(reliability.Text), System.Globalization.CultureInfo.InvariantCulture);
-                    if (!string.IsNullOrWhiteSpace(courierKm.Text)) evidence["courierRoadKm"] = decimal.Parse(NormalizeDecimalInput(courierKm.Text), System.Globalization.CultureInfo.InvariantCulture);
+                    if (reliabilityPct.HasValue) evidence["reliabilityPercent"] = reliabilityPct.Value;
+                    if (courierRoadKm.HasValue) evidence["courierRoadKm"] = courierRoadKm.Value;
                     if (currentDraft.WarrantyCommitments.Count == 0)
                     {
                         await liveApi.SendJsonAsync(stamp.Session.Token,
@@ -633,14 +938,24 @@ public sealed partial class InterfaceWindow
                 currentDraft = await liveApi.SendDraftAsync(stamp.Session.Token, CatalogIntents.CommitWarranty(
                     currentDraft.Id, currentDraft.Version, currentDraft.Revision, opt.Index, offerId,
                     currentDraft.MerchantId!, opt.Approval.AgreementRef));
+                draftMutated = false;
                 if (!liveGuard.IsCurrent(stamp)) return;
                 liveSelectedAdminDraft = currentDraft;
-                RefreshHeader();
+                RefreshHeader(opt.Index);
                 await RefreshAdminLiveAsync();
                 status.Foreground = ColorBrush("#137333");
                 status.Text = "تم ربط الصنف وتوثيق التزام المورد بنجاح (النشر لا يزال ينتظر خطوة التفعيل).";
             }
-            catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
+            catch (Exception ex)
+            {
+                if (draftMutated && liveGuard.IsCurrent(stamp))
+                {
+                    liveSelectedAdminDraft = currentDraft;
+                    RefreshHeader(opt.Index);
+                    _ = RefreshAdminLiveAsync();
+                }
+                status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message;
+            }
         });
 
         publishBtn.Click += async (_, _) => await RunLiveActionAsync(async () =>
@@ -667,11 +982,18 @@ public sealed partial class InterfaceWindow
         {
             var stamp = liveGuard.Capture();
             if (stamp == null) return;
+            var reasonText = reasonBox.Text.Trim();
+            if (string.IsNullOrWhiteSpace(reasonText) || reasonText.EnumerateRunes().Count() > 2000)
+            {
+                status.Foreground = ColorBrush("#ab142a");
+                status.Text = "أدخل سببًا من 1 إلى 2000 حرف قبل متابعة القرار.";
+                return;
+            }
             try
             {
-                var intent = CatalogIntents.DecideDraft(currentDraft.Id, decision, reasonBox.Text.Trim(), currentDraft.Version, currentDraft.Revision);
+                var intent = CatalogIntents.DecideDraft(currentDraft.Id, decision, reasonText, currentDraft.Version, currentDraft.Revision);
                 if (!ShowReferencePrompt(dialog, "معاينة القرار",
-                $"القرار: {decision}\nالسبب: {reasonBox.Text.Trim()}", "تأكيد") || !liveGuard.IsCurrent(stamp)) return;
+                $"القرار: {decision}\nالسبب: {reasonText}", "تأكيد") || !liveGuard.IsCurrent(stamp)) return;
                 currentDraft = await liveApi.SendDraftAsync(stamp.Session.Token, intent);
                 if (!liveGuard.IsCurrent(stamp)) return;
                 liveSelectedAdminDraft = currentDraft;
@@ -688,13 +1010,23 @@ public sealed partial class InterfaceWindow
         ShowReferenceDialog(dialog);
     }
 
+    sealed class DeliveryPolicyBranchOption(string id, string label, string deliveryMode, bool codEnabled, string codMaxRoadKm, int version)
+    {
+        public string Id { get; } = id;
+        public string Label { get; } = label;
+        public string DeliveryMode { get; set; } = deliveryMode;
+        public bool CodEnabled { get; set; } = codEnabled;
+        public string CodMaxRoadKm { get; set; } = codMaxRoadKm;
+        public int Version { get; set; } = version;
+    }
+
     void ShowDeliveryPolicyDialog()
     {
         if (liveGuard == null || liveApi == null) return;
         var root = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
         var mCombo = new ComboBox { ItemsSource = liveMerchants.ToArray(), DisplayMemberPath = "Label", Margin = new Thickness(0, 0, 0, 8) };
         if (liveMerchants.Count > 0) mCombo.SelectedIndex = 0;
-        var bCombo = new ComboBox { DisplayMemberPath = "Label", Margin = new Thickness(0, 0, 0, 8) };
+        var bCombo = new ComboBox { DisplayMemberPath = nameof(DeliveryPolicyBranchOption.Label), Margin = new Thickness(0, 0, 0, 8) };
         var modeCombo = new ComboBox { ItemsSource = new[] { "maqtoop", "self" }, SelectedIndex = 0, Margin = new Thickness(0, 0, 0, 8) };
         var codCheck = new CheckBox { Content = "السماح بالدفع عند الاستلام (COD) داخل صنعاء", Margin = new Thickness(0, 0, 0, 8) };
         var kmBox = new TextBox { Text = "5.00", FlowDirection = FlowDirection.LeftToRight, Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 8) };
@@ -714,41 +1046,66 @@ public sealed partial class InterfaceWindow
 
         var dialog = new Window
         {
-            Owner = this, Title = "ضبط سياسة التوصيل وحد COD", Content = new ScrollViewer { Content = root },
+            Owner = this, Title = "ضبط سياسة التوصيل وحد COD",
+            Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
             Width = 460, Height = 520, FontFamily = arabic, WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        mCombo.SelectionChanged += async (_, _) =>
+        void SyncPolicyInputs()
+        {
+            if (bCombo.SelectedItem is not DeliveryPolicyBranchOption br) return;
+            modeCombo.SelectedItem = br.DeliveryMode is "self" or "maqtoop" ? br.DeliveryMode : "maqtoop";
+            codCheck.IsChecked = br.CodEnabled;
+            kmBox.Text = br.CodMaxRoadKm;
+        }
+        async Task LoadPolicyBranchesAsync(string merchantId)
         {
             var stamp = liveGuard.Capture();
-            if (stamp == null || mCombo.SelectedItem is not OptionItem m) return;
-            var p = await liveApi.GetAdminBranchesAsync(stamp.Session.Token, m.Id);
-            bCombo.ItemsSource = p.Items;
-            if (p.Items.Count > 0) bCombo.SelectedIndex = 0;
+            if (stamp == null) return;
+            try
+            {
+                var res = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "admin", "catalog", "merchants", merchantId, "branches"]);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                var list = (res["items"] as JsonArray)?.OfType<JsonObject>().Select(x => new DeliveryPolicyBranchOption(
+                    x["branchId"]!.GetValue<string>(),
+                    x["displayName"]!.GetValue<string>(),
+                    x["deliveryMode"]?.GetValue<string>() ?? "maqtoop",
+                    x["codEnabled"]?.GetValue<bool>() ?? false,
+                    x["codMaxRoadKm"]?.GetValue<string>() ?? "5.00",
+                    x["version"]?.GetValue<int>() ?? 1)).ToArray() ?? [];
+                bCombo.ItemsSource = list;
+                if (list.Length > 0) bCombo.SelectedIndex = 0;
+                SyncPolicyInputs();
+            }
+            catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
+        }
+        bCombo.SelectionChanged += (_, _) => SyncPolicyInputs();
+        mCombo.SelectionChanged += async (_, _) =>
+        {
+            if (mCombo.SelectedItem is OptionItem m) await LoadPolicyBranchesAsync(m.Id);
         };
         if (mCombo.SelectedItem is OptionItem initM)
         {
-            _ = Dispatcher.InvokeAsync(async () =>
-            {
-                var stamp = liveGuard.Capture();
-                if (stamp == null) return;
-                var p = await liveApi.GetAdminBranchesAsync(stamp.Session.Token, initM.Id);
-                bCombo.ItemsSource = p.Items;
-                if (p.Items.Count > 0) bCombo.SelectedIndex = 0;
-            });
+            _ = Dispatcher.InvokeAsync(() => LoadPolicyBranchesAsync(initM.Id));
         }
 
         saveBtn.Click += async (_, _) =>
         {
             var stamp = liveGuard.Capture();
-            if (stamp == null || bCombo.SelectedItem is not OptionItem br) { status.Text = "اختر فرعًا."; return; }
-            if (!TryParsePositiveAmount(kmBox.Text, out var km)) { status.Text = "أدخل مسافة صالحة."; return; }
+            if (stamp == null || bCombo.SelectedItem is not DeliveryPolicyBranchOption br) { status.Text = "اختر فرعًا."; return; }
+            if (!TryParsePositiveAmount(kmBox.Text, out var km)) { status.Foreground = ColorBrush("#ab142a"); status.Text = "أدخل مسافة صالحة."; return; }
             try
             {
+                var mode = modeCombo.SelectedItem?.ToString() ?? "maqtoop";
+                var cod = codCheck.IsChecked == true;
                 var res = await liveApi.SendJsonAsync(stamp.Session.Token, CatalogIntents.SetDeliveryPolicy(
-                    br.Id, 1, modeCombo.SelectedItem?.ToString() ?? "maqtoop",
-                    codCheck.IsChecked == true, km, opsCheck.IsChecked == true, noteBox.Text.Trim()));
+                    br.Id, br.Version, mode, cod, km, opsCheck.IsChecked == true, noteBox.Text.Trim()));
+                if (!liveGuard.IsCurrent(stamp)) return;
+                br.Version = res["version"]?.GetValue<int>() ?? br.Version + 1;
+                br.DeliveryMode = res["deliveryMode"]?.GetValue<string>() ?? mode;
+                br.CodEnabled = res["codEnabled"]?.GetValue<bool>() ?? cod;
+                br.CodMaxRoadKm = res["codMaxRoadKm"]?.GetValue<string>() ?? km;
                 status.Foreground = ColorBrush("#137333");
-                status.Text = $"تم حفظ السياسة للفرع {br.Label} (v{res["version"]}).";
+                status.Text = $"تم حفظ السياسة للفرع {br.Label} (v{br.Version}).";
             }
             catch (Exception ex) { status.Foreground = ColorBrush("#ab142a"); status.Text = ex.Message; }
         };
