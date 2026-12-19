@@ -2,33 +2,29 @@
 
 أنت Codex على جهاز Windows الثاني. استلم تنفيذ مشروع مقطوب من فرع العمل المرفوع، وابنِ المثبّت الموحد، ثم اختبر التطبيقين معًا وأكمل النواقص بالترتيب التالي. نفّذ العمل والتحقق بنفسك ولا تكتفِ بخطة.
 
-- المستودع والفرع https://github.com/Ded-sec00/maqtoop/tree/codex/admin-native-delivery
-- ملف التسليم https://github.com/Ded-sec00/maqtoop/blob/codex/admin-native-delivery/docs/demo/MAQTOOP-HANDOFF.md
-- خط أساس الكود الموثق ddfcafb. ابدأ من أحدث التزام على الفرع بعد التحقق من احتوائه على هذا الخط.
+- المستودع والفرع https://github.com/Ded-sec00/maqtoop/tree/codex/local-suite-completion
+- ملف التسليم https://github.com/Ded-sec00/maqtoop/blob/codex/local-suite-completion/docs/demo/RELEASE-0.3.2.md
+- خط أساس الكود الموثق 1c694f4. ابدأ من أحدث التزام على الفرع بعد التحقق من احتوائه على هذا الخط.
 
 ## استلام الفرع
 
 لو ما عندك نسخة، نفّذ:
 ```powershell
-git clone --branch codex/admin-native-delivery https://github.com/Ded-sec00/maqtoop.git
+git clone --branch codex/local-suite-completion https://github.com/Ded-sec00/maqtoop.git
 Set-Location maqtoop
 git status -sb
 git log -5 --oneline
 ```
 
-إذا كان المجلد موجودًا، افحص git status والفرع والريموت أولًا، ثم اجلب الفرع وحافظ على أي تعديلات محلية. اقرأ AGENTS.md وRULES.md وPROJECT_GUIDE.md وdocs/demo/MAQTOOP-HANDOFF.md وdocs/demo/LOCAL_SUITE.md وdocs/demo/ADMIN_DRAFTS.md. المسارات المطلقة في ملف التسليم تخص الجهاز الأول. ابحث عن المراجع المنقولة محليًا، وواصل خطوات البناء والاختبار أثناء انتظار أي مرجع ناقص.
+إذا كان المجلد موجودًا، افحص git status والفرع والريموت أولًا، ثم اجلب الفرع وحافظ على أي تعديلات محلية. اقرأ AGENTS.md وRULES.md وPROJECT_GUIDE.md وdocs/demo/RELEASE-0.3.2.md وdocs/demo/LOCAL_SUITE.md وdocs/demo/ADMIN_DRAFTS.md. المسارات المطلقة في ملف التسليم تخص الجهاز الأول. ابحث عن المراجع المنقولة محليًا، وواصل خطوات البناء والاختبار أثناء انتظار أي مرجع ناقص.
 
 ## 1. استخدم المثبّت المبني أو أعد بناءه
 
-نجح تجهيز المحرك بنسخة Node.js 24.18.0 x64 وPostgreSQL 16.16، ونجح بناء المثبّت الموحد عبر Inno Setup مع الإدارة والتاجر ومركز الاتصال. تحققت على الجهاز الأول من حجم المثبّت 148313260 بايت وبصمة SHA256 التالية:
-
-`D9464F29A99BC96B03566F7CBC0DAAC81F60DF6CF0C03C125F78DD1DEEBAE34E`
-
-يوجد المثبّت على الجهاز الأول في `D:/MaqtoopQA-Delivery79/stage-check-e6d6d01f72e04a0f9e9adb76884332f1/installers/Maqtoop-Local-Suite-x64.exe`. إذا نُقل ملف EXE إلى جهازك، طابق بصمته باستخدام Get-FileHash ثم انتقل مباشرة إلى اختبار التثبيت. يذكر التقرير المرفق أيضًا بناءً مستقلًا باسم الملف نفسه في `D:/maqtoop-lh-build/delivery` مع نجاح 11 اختبار Node و72 حالة سطح مكتب والتحقق من المحرك. بصمة تلك الحزمة المبلّغ عنها هي `C6893A3A1C5F365332391EE8CA01E29DE56D3E95986B13171E0BDB2EE3A5BF32`. استخدم بصمة الحزمة التي استلمتها. يبقى اختبار التثبيت الفعلي من الاختصارات على الجهاز الثاني.
+استخدم الإصدار 0.3.2. طابق SHA-256 للملف المستلم مع [جدول التسليم](RELEASE-0.3.2.md). اختُبر المحرك المثبّت على الجهاز الأول بقاعدة معزولة. اختبر الاختصارات والتثبيت النظيف على الجهاز الثاني. ملفات التثبيت منفصلة عن Git.
 
 إذا توفر الكود فقط فابنِ الحزمة من أحدث الفرع. ملف EXE يحتاج نقلًا مستقلًا. عند تجهيز المحرك استخدم مجلد توزيع Node الرسمي الذي يحتوي على LICENSE بجوار node.exe، ومجلد تجهيز على قرص تكفي مساحته.
 
-اعتمد Windows x64 و.NET SDK 10.0.404 وNode.js 24 x64 وInno Setup. جهّز تبعيات backend وdb/first_purchase من ملفات القفل. شغّل بناء Release واختبارات المسودات ومركز الاتصال. جهّز المحرك باستخدام scripts/release/stage-demo-runtime.ps1، وابنِ Maqtoop-Local-Suite-x64.exe عبر scripts/release/build-demo-installers.ps1 مع -LocalSuite. راجع المعاملات والمسارات الفعلية في السكربتات. تحقّق من أن الحزمة تضم Host وAdmin وMerchant ومحركًا محليًا واحدًا، واحسب SHA256.
+اعتمد Windows x64 و.NET SDK 10.0.404 وNode.js 24 x64 وInno Setup. جهّز تبعيات backend وdb/first_purchase من ملفات القفل. شغّل بناء Release واختبارات المسودات ومركز الاتصال. جهّز المحرك باستخدام scripts/release/stage-demo-runtime.ps1، وابنِ Maqtoop-Local-Suite-x64.exe عبر scripts/release/build-demo-installers.ps1 مع -Version 0.3.2 -LocalSuite. راجع المعاملات والمسارات الفعلية في السكربتات. تحقّق من أن الحزمة تضم Host وAdmin وMerchant ومحركًا محليًا واحدًا، واحسب SHA256.
 
 ## 2. اختبار الإدارة والتاجر على نفس الجهاز
 

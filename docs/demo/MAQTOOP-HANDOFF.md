@@ -1,6 +1,8 @@
 # تسليم مشروع مقطوب للجهاز الثاني
 
-## نقطة الاستئناف على GitHub
+> **ابدأ من [تسليم 0.3.2 وخطة الاعتماد](RELEASE-0.3.2.md)** على فرع [codex/local-suite-completion](https://github.com/Ded-sec00/maqtoop/tree/codex/local-suite-completion). راجع [تعليمات الجهاز الثاني](CODEX-MASTER-PROMPT.md). ما يلي سجل تاريخي للنسخة السابقة، ولا تستخدم أوامر استلامها للمتابعة الحالية.
+
+## نقطة الاستئناف السابقة على GitHub
 
 المستودع https://github.com/Ded-sec00/maqtoop
 فرع العمل `codex/admin-native-delivery` عند `49f730a692e96a0734cbc40acf6f935d69e71f9a`. تحققت من وجود هذا الالتزام على GitHub. استخدم الفرع نفسه عند متابعة العمل.
