@@ -89,7 +89,7 @@
                     <TextBlock x:Name="Heading" Text="تسجيل الدخول" FontSize="25" FontWeight="Bold"/>
                     <TextBlock x:Name="Introduction" Foreground="#5B6069" TextWrapping="Wrap" Margin="0,5,0,20"/>
                     <TextBlock x:Name="AccountLabel" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                    <Border Style="{StaticResource LoginFieldBorder}" Margin="0,0,0,13">
+                    <Border x:Name="AccountFrame" Style="{StaticResource LoginFieldBorder}" Margin="0,0,0,13">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
@@ -105,8 +105,8 @@
                                        TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
                         </Grid>
                     </Border>
-                    <TextBlock Text="كلمة المرور" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                    <Border Style="{StaticResource LoginFieldBorder}" Margin="0,0,0,16">
+                    <TextBlock x:Name="PasswordLabel" Text="كلمة المرور" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                    <Border x:Name="PasswordFrame" Style="{StaticResource LoginFieldBorder}" Margin="0,0,0,16">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>

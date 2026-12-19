@@ -1,0 +1,23 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <Style x:Key="DeskAction" TargetType="Button">
+  <Setter Property="BorderThickness" Value="1"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Grid>
+      <Border Background="{TemplateBinding Background}" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+      </Border>
+      <Border IsHitTestVisible="False" x:Name="over" CornerRadius="8"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="over" Property="Background" Value="#16838095"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="over" Property="Background" Value="#29000000"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="over" Property="BorderBrush" Value="#AB6584D0"/><Setter TargetName="over" Property="BorderThickness" Value="2"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+</ResourceDictionary>

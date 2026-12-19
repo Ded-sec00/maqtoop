@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Maqtoop.LocalHost</AssemblyName>
+    <RootNamespace>Maqtoop.LocalHost</RootNamespace>
+    <Version>0.1.0</Version>
+    <ApplicationIcon>../../../packages/maqtoop_ui/assets/media/brand.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Page Include="../shared/Views/ReferenceIcons.xaml" Link="Views/ReferenceIcons.xaml" />
+    <Content Include="../../../packages/maqtoop_ui/assets/fonts/*.ttf" Link="assets/fonts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../packages/maqtoop_ui/assets/media/brand.ico" Link="assets/brand.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

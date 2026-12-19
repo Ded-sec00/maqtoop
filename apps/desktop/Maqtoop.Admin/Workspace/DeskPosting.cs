@@ -1,0 +1,132 @@
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using Maqtoop.Desktop.Core;
+
+namespace Maqtoop.Desktop;
+
+public sealed partial class InterfaceWindow
+{
+    static readonly Dictionary<string,string> PostingHelp=new()
+    {
+        ["A10"]="اكتب - للقسم الرئيسي، أو اسم قسم موجود للقسم الأب.",
+        ["A23"]="اختر قبض أو صرف أو تحويل. يُخصم المبلغ من الحساب الأول ويضاف للثاني. لا يتم دفع خارجي.",
+        ["A24"]="سجّل سعرًا مرجعيًا بتاريخ YYYY-MM-DD. لا يعاد تقييم الأرصدة تلقائيًا.",
+        ["A54"]="اختر دفعة من سجل المخزون. يُرحّل الفرق بتكلفة شرائها إلى حساب فروق الجرد.",
+        ["A55"]="اختر الدفعة المصدر من السجل. يتطلب التحويل الفوري تطابق الكميتين. استخدم رمز مخزن مختلفًا للوجهة.",
+        ["A61"]="مرجع الاتفاق هو رمز المورد الفريد الذي يُستخدم في فاتورة الشراء.",
+        ["A69"]="اكتب - للحساب الرئيسي. الأنواع المتاحة تشمل أصل، التزام، حقوق ملكية، إيراد، مصروف، صندوق، مخزون، ذمم الموردين، فروق الجرد. استخدم رمز عملة مثل YER.",
+        ["A70"]="أدخل رمزي حسابين مختلفين بالعملة نفسها، مع مبلغين متساويين. لا تستخدم حساب المخزون لقيد يدوي.",
+        ["A75"]="استخدم مرجع الاتفاق للمورد ورمزًا للمخزن. فاتورة لصنف واحد. يزيد المخزون وتُسجّل الدفعة على الصندوق والباقي على ذمم الموردين.",
+        ["A78"]="الاسم فريد في هذا السجل. استخدم تاريخ سريان بصيغة YYYY-MM-DD. لا ينشئ حساب دخول.",
+        ["A79"]="أدخل اسم موظف مسجّل وتاريخي البداية والنهاية بصيغة YYYY-MM-DD. التسجيل لا يوافق على الطلب تلقائيًا."
+    };
+
+    void AddPostingControls(string id,Panel panel,Dictionary<string,TextBox> inputs,StackPanel preview,WrapPanel actions,TextBlock note)
+    {
+        if(!PostingHelp.TryGetValue(id,out var help))return;
+        var page=deskBody;
+        var path=new[]{"v1","admin","drafts",id,"execute"};
+        var history=new StackPanel();
+        var view=DeskButton("السجل والأرصدة",()=>{});
+        actions.Children.Add(view);
+        panel.Children.Insert(1,new Border{Background=Paint("#FFF0F2"),CornerRadius=new CornerRadius(8),
+            Margin=new Thickness(0,10,0,8),Padding=new Thickness(12,8,12,8),Child=Caption(help,13,"#AB142A")});
+        panel.Children.Add(history);
+        var commit=DeskButton("تأكيد التنفيذ",()=>{},true,"shield");
+        actions.Children.Add(commit);
+        commit.IsEnabled=false;
+        bool busy=false;
+        void Freeze(bool value)
+        {
+            busy=value;actions.IsEnabled=!value;history.IsEnabled=!value;
+            foreach(var input in inputs.Values)input.IsReadOnly=value;
+        }
+        foreach(var input in inputs.Values)input.TextChanged+=(_,_)=>commit.IsEnabled=false;
+        ((Button)actions.Children[0]).Click+=(_,_)=>{
+            commit.IsEnabled=preview.Children.Count>0 && deskRevisions.GetValueOrDefault(id)>0;
+            if(preview.Children.Count>0 && !commit.IsEnabled)
+                note.Text="احفظ مسودة أولًا ثم أعد المعاينة لتأكيد التنفيذ.";
+        };
+        void Report(Exception ex)
+        {
+            if(ex is ApiException { Status:401 } && liveGuard?.Capture() is {} active)
+                liveGuard.HandleDenied(ex,active);
+            else note.Text=ex switch {
+                ApiException { Status:403 }=>"حسابك غير مخوّل لهذا السجل أو لتنفيذ العملية.",
+                ApiException { Code:"INSUFFICIENT_CASH" }=>"رصيد الصندوق غير كافٍ.",
+                ApiException { Code:"MISSING_CONTROL" }=>"أنشئ حسابات الرقابة المطلوبة للعملة أولًا.",
+                ApiException { Code:"DUPLICATE_DOCUMENT" }=>"مرجع مسجل من قبل أو فترة متداخلة.",
+                ApiException { Status:409 }=>"تغيّرت البيانات. راجع السجل والنسخة المحفوظة قبل المحاولة.",
+                ApiException { Status:400 }=>"راجع القيم والعملة والمراجع والكميات.",
+                _=>"تعذر تأكيد النتيجة. راجع السجل قبل إعادة المحاولة بنفس النسخة."
+            };
+        }
+        async Task Read()
+        {
+            if(busy||page!=deskBody||liveApi==null||liveGuard?.Capture() is not {} stamp)return;
+            Freeze(true);history.Children.Clear();
+            try
+            {
+                var result=await liveApi.GetJsonAsync(stamp.Session.Token,path);
+                if(!liveGuard.IsCurrent(stamp)||page!=deskBody)return;
+                if(result["stock"] is JsonArray stock)
+                {
+                    history.Children.Add(Caption("كميات مخازن الإدارة · أحدث 100 رصيد",16,Ink,true));
+                    foreach(var row in stock.OfType<JsonObject>())
+                    {
+                        var code=row["lot"]+":"+row["warehouse"]+":"+row["revision"];
+                        var label=$"{row["sku"]}   ·   {row["warehouse"]}   ·   الرصيد {row["quantity"]}   ·   دفعة {row["lot"]}";
+                        if(id=="A75"){history.Children.Add(Caption(label));continue;}
+                        history.Children.Add(DeskButton(label,()=>{
+                            inputs[id=="A54"?"رمز الصنف":"رقم الدفعة"].Text=code;
+                            if(id=="A54")inputs["الكمية الدفترية"].Text=row["quantity"]!.ToString();
+                            else inputs["مخزن المصدر"].Text=row["warehouse"]!.ToString();
+                            inputs.Values.First().BringIntoView();
+                        }));
+                    }
+                }
+                if(result["balances"] is JsonArray balances)
+                {
+                    history.Children.Add(Caption("أرصدة الحسابات · مدين موجب ودائن سالب",16,Ink,true));
+                    foreach(var row in balances.OfType<JsonObject>())
+                        history.Children.Add(Caption($"{row["code"]}   ·   {row["label"]}   ·   {row["net"]} {row["currency"]}"));
+                }
+                history.Children.Add(Caption("آخر 50 عملية منفذة",16,Ink,true));
+                var items=result["items"]!.AsArray();
+                if(items.Count==0)history.Children.Add(Caption("لا توجد عمليات بعد.",14,Muted));
+                foreach(var item in items.OfType<JsonObject>())
+                {
+                    var summary=string.Join("   ·   ",item["fields"]!.AsObject().Take(3).Select(pair=>pair.Key+" "+pair.Value));
+                    history.Children.Add(DeskCard(Caption($"#{item["id"]}   {summary}",13),10));
+                }
+                history.BringIntoView();
+            }
+            catch(Exception ex){if(liveGuard.IsCurrent(stamp)&&page==deskBody)Report(ex);}
+            finally{Freeze(false);}
+        }
+        view.Click+=async (_,_)=>await Read();
+        commit.Click+=async (_,_)=>{
+            if(busy||page!=deskBody||liveApi==null||liveGuard?.Capture() is not {} stamp||
+               preview.Children.Count==0||!deskRevisions.TryGetValue(id,out var rev)||rev<=0)return;
+            var fields=new JsonObject();
+            foreach(var (key,input) in inputs)fields[key]=input.Text.Trim();
+            var text=string.Join("\n",inputs.Select(p=>p.Key+"  "+p.Value.Text.Trim()));
+            if(!ShowReferencePrompt(this,"تأكيد "+DeskForms[id].Name,text+"\nتنفيذ النسخة "+rev+" وتسجيلها في السجل؟","تنفيذ"))return;
+            if(!liveGuard.IsCurrent(stamp)||page!=deskBody)return;
+            Freeze(true);
+            try
+            {
+                var request=WriteIntent.New("POST",path,new JsonObject {["revision"]=rev,["fields"]=fields});
+                var result=await liveApi.SendJsonAsync(stamp.Session.Token,request);
+                if(!liveGuard.IsCurrent(stamp)||page!=deskBody)return;
+                string number=result["receipt"]!.GetValue<string>();
+                history.Children.Clear();preview.Children.Clear();commit.IsEnabled=false;
+                note.Text=(result["replayed"]!.GetValue<bool>()?"سبق تسجيل العملية رقم ":"تم تسجيل العملية رقم ")+number;
+                note.BringIntoView();
+            }
+            catch(Exception ex){if(liveGuard.IsCurrent(stamp)&&page==deskBody)Report(ex);}
+            finally{Freeze(false);}
+        };
+    }
+}

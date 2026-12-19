@@ -147,6 +147,63 @@ internal static class HandoverCycleTests
         return dialog!;
     }
 
+    static readonly Dictionary<string,string> DraftKeys = new()
+    {
+        ["A05"] = "اسم العميل",
+        ["A07"] = "باركود الطرد",
+        ["A10"] = "اسم القسم",
+        ["A13"] = "اسم التاجر",
+        ["A16"] = "مرجع الشحنة",
+        ["A17"] = "المحافظة",
+        ["A18"] = "رقم الطلب",
+        ["A19"] = "رقم البلاغ",
+        ["A23"] = "نوع السند",
+        ["A24"] = "عملة المصدر",
+        ["A25"] = "اسم الجهة",
+        ["A26"] = "اسم الحملة",
+        ["A27"] = "عنوان الرسالة",
+        ["A30"] = "اسم الموظف",
+        ["A32"] = "حجم النص",
+        ["A33"] = "رقم الطلب",
+        ["A35"] = "المرجع",
+        ["A38"] = "اسم المجموعة",
+        ["A45"] = "مرجع الجهة",
+        ["A47"] = "القيمة",
+        ["A49"] = "موضوع الاستعلام",
+        ["A50"] = "مرجع النسخة",
+        ["A51"] = "رقم الطلب",
+        ["A52"] = "رقم الطلب",
+        ["A54"] = "رمز الصنف",
+        ["A55"] = "مخزن المصدر",
+        ["A56"] = "رقم الطلب",
+        ["A58"] = "نوع الجهاز",
+        ["A59"] = "اسم الفرع",
+        ["A61"] = "اسم المورد",
+        ["A64"] = "اسم المطعم",
+        ["A65"] = "رقم التذكرة",
+        ["A66"] = "رقم القرار",
+        ["A67"] = "مرجع السلة",
+        ["A68"] = "رمز الكوبون",
+        ["A69"] = "الحساب الأب",
+        ["A70"] = "الحساب المدين",
+        ["A71"] = "الفترة",
+        ["A72"] = "صندوق المصدر",
+        ["A73"] = "مرجع الحساب",
+        ["A74"] = "اسم التاجر",
+        ["A75"] = "المورد",
+        ["A76"] = "رقم الطلب",
+        ["A77"] = "نوع التقرير",
+        ["A78"] = "اسم الموظف",
+        ["A79"] = "اسم الموظف",
+        ["A80"] = "اسم الموظف",
+        ["A81"] = "اسم الموظف",
+        ["A82"] = "الدور",
+        ["A83"] = "الفرع",
+        ["A84"] = "اسم المزود",
+        ["A85"] = "مرجع البطاقة",
+        ["A86"] = "مرجع النسخة",
+    };
+
     static async Task MerchantAction(Window window, string button, string success)
     {
         Click(window, button);
@@ -157,6 +214,7 @@ internal static class HandoverCycleTests
 
     static async Task ReviewAction(Window owner, string button, string confirmation, string status, Action<Window> fill)
     {
+        owner.UpdateLayout();
         var open = owner.Dispatcher.InvokeAsync(() => Click(owner, "اعتماد ونشر"));
         Window? review = null;
         Window? prompt = null;
@@ -253,6 +311,7 @@ internal static class HandoverCycleTests
             await adminProbe.RefreshAsync();
             adminProbe.Navigate("A11");
             adminProbe.Window.UpdateLayout();
+            Step=$"check-merchants-{adminProbe.ScreenId}-{adminProbe.TableRows}";
             Check(adminProbe.TableRows == 2);
             CaptureDpis(adminProbe.Window, captureDir, "admin-a11-merchants", 96);
             adminProbe.Navigate("A46");
@@ -413,6 +472,47 @@ internal static class HandoverCycleTests
 
             var revised = (JsonObject)merchantProbe.EditingDraft!.Content.DeepClone();
             revised["suggestedTitle"] = "Samsung Galaxy A55 Rev2 Handover";
+            Step = "admin-private-drafts";
+            Check(DraftKeys.Count == 53);
+            foreach (var (screen, field) in DraftKeys)
+            {
+                string[] path = ["v1","admin","drafts",screen];
+                Step="save-admin-"+screen;
+                var initial = await api.GetJsonAsync(adminProbe.Token!,path);
+                Check(initial["revision"]!.GetValue<int>()==0);
+                var intent = WriteIntent.New("POST",path,new() { ["revision"]=0, ["fields"]=new JsonObject { [field]="12" } });
+                if(screen!="A54")
+                {
+                    adminProbe.Navigate(screen);
+                    await adminProbe.Window.Dispatcher.InvokeAsync(adminProbe.Window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+                    Named<TextBox>(adminProbe.Window,field).Text="12";
+                    Click(adminProbe.Window,"حفظ مسودة");
+                    await WaitFor(()=>Descendants(adminProbe.Window).OfType<Button>().Any(t=>AutomationProperties.GetName(t)=="حفظ مسودة" && t.IsEnabled));
+                    var labels=Descendants(adminProbe.Window).OfType<TextBlock>().Select(t=>t.Text).ToList();
+                    if(labels.Any(t=>t.StartsWith("توجد نسخة أحدث")))Step+="-conflict";
+                    if(labels.Any(t=>t.StartsWith("تعذر تأكيد الحفظ")))Step+="-server";
+                    Check(labels.Any(t=>t.StartsWith("حُفظت المسودة الخاصة")));
+                }
+                var saved = screen=="A54" ? await api.SendJsonAsync(adminProbe.Token!,intent)
+                    : await api.GetJsonAsync(adminProbe.Token!,path);
+                Check(saved["revision"]!.GetValue<int>()==1 && saved["fields"]![field]!.ToString()=="12");
+                if (screen!="A54") continue;
+                Step = "draft-replay-and-authorization";
+                Check((await api.SendJsonAsync(adminProbe.Token!,intent))["revision"]!.GetValue<int>()==1);
+                async Task ExpectStatus(Func<Task<JsonObject>> request,int status)
+                {
+                    try { await request(); }
+                    catch (ApiException ex) when (ex.Status==status) { return; }
+                    throw new InvalidOperationException("Unexpected draft acceptance");
+                }
+                await ExpectStatus(()=>api.GetJsonAsync(merchantProbe.Token!,path),403);
+                await ExpectStatus(()=>api.SendJsonAsync(merchantProbe.Token!,intent),403);
+                await ExpectStatus(()=>api.SendJsonAsync(adminProbe.Token!,WriteIntent.New("POST",path,new()
+                    { ["revision"]=0, ["fields"]=new JsonObject { [field]="13" } })),409);
+                await ExpectStatus(()=>api.SendJsonAsync(adminProbe.Token!,WriteIntent.New("POST",path,new()
+                    { ["revision"]=1, ["fields"]=new JsonObject { ["role"]="admin" } })),400);
+                Step = "admin-private-drafts";
+            }
             Step = "merchant-save-edited-title-button";
             Named<TextBox>(merchantProbe.Window, "الاسم").Text = revised["suggestedTitle"]!.ToString();
             await MerchantAction(merchantProbe.Window, "حفظ مسودة", "تم الحفظ");
@@ -551,6 +651,48 @@ internal static class HandoverCycleTests
             await adminProbe.OpenDraftAsync(draftId);
             adminProbe.Window.UpdateLayout();
             var d = adminProbe.SelectedDraft ?? throw new InvalidOperationException();
+            Step = "read-53-drafts-after-restart";
+            foreach (var (screen,field) in DraftKeys)
+            {
+                var restored=await api.GetJsonAsync(adminProbe.Token!,["v1","admin","drafts",screen]);
+                Check(restored["revision"]!.GetValue<int>()==1 && restored["fields"]![field]!.ToString()=="12");
+            }
+            var pages=Enumerable.Range(2,37).Concat(Enumerable.Range(45,42)).Select(n=>$"A{n:00}");
+            foreach(var screen in pages)
+            {
+                Step="render-admin-"+screen;
+                adminProbe.Navigate(screen);
+                await adminProbe.Window.Dispatcher.InvokeAsync(adminProbe.Window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Check(adminProbe.ScreenId==screen);
+                Check(!Descendants(adminProbe.Window).OfType<TextBlock>().Any(t=>t.Text.StartsWith("تعذّر تحميل بعض البيانات")||t.Text.StartsWith("تعذّر تحديث بيانات الإدارة")));
+                CaptureDpis(adminProbe.Window,captureDir,"screen-"+screen,96);
+            }
+            foreach(var (screen,field) in DraftKeys)
+            {
+                Step="restore-admin-"+screen;
+                adminProbe.Navigate(screen);
+                await adminProbe.Window.Dispatcher.InvokeAsync(adminProbe.Window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Click(adminProbe.Window,"استرجاع المسودة");
+                await WaitFor(()=>Named<TextBox>(adminProbe.Window,field).Text=="12");
+                var inputs=Descendants(adminProbe.Window).OfType<TextBox>().Where(t=>t.MaxLength==1000).ToList();
+                Check(inputs.Count>0);
+                foreach(var box in inputs)box.Text="12";
+                Click(adminProbe.Window,"معاينة");
+                await adminProbe.Window.Dispatcher.InvokeAsync(adminProbe.Window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Check(Descendants(adminProbe.Window).OfType<TextBlock>().Any(t=>t.Text=="مراجعة المدخلات"));
+                CaptureDpis(adminProbe.Window,captureDir,"preview-"+screen,96);
+                if(screen=="A54")
+                {
+                    Named<TextBox>(adminProbe.Window,field).Text="13";
+                    Click(adminProbe.Window,"حفظ مسودة");
+                    await WaitFor(()=>Descendants(adminProbe.Window).OfType<TextBlock>().Any(t=>t.Text.StartsWith("حُفظت المسودة الخاصة")));
+                    var latest=await api.GetJsonAsync(adminProbe.Token!,["v1","admin","drafts",screen]);
+                    Check(latest["revision"]!.GetValue<int>()==2 && latest["fields"]![field]!.ToString()=="13");
+                }
+            }
+            await adminProbe.OpenDraftAsync(draftId);
+            adminProbe.Window.UpdateLayout();
+            Step = "verify-product-after-restart";
             Check(d.Id == draftId && d.Title == expectedTitle && d.Version == expectedVer && d.Revision == expectedRev);
             AssertReviewPrices(adminProbe.Window, "59500.50 ر.ي");
             Check(d.WarrantyApprovals.Count == 1 && d.WarrantyApprovals[0].SaleAmount == "59500.50");

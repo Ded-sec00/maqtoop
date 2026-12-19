@@ -42,6 +42,22 @@ public sealed partial class InterfaceWindow : Window
     void Navigate(string id,bool remember=true)
     {
         if (liveMode && !CanLiveNavigate(id)) id = role == "admin" ? "A01" : "M16";
+#if ADMIN
+        if (liveMode && DeskTitles.ContainsKey(id))
+        {
+            if (deskBody != null && DeskTitles.ContainsKey(current)) deskOffsets[current] = deskBody.VerticalOffset;
+            if (current != id && DeskGroups.Any(g => g.Pages.Contains(id)) && GroupFor(id).Name != expandedDesk)
+                expandedDesk = null;
+            if (remember && current != id && DeskTitles.ContainsKey(current)) history.Push(current);
+            current = id;
+            activeTables = new();
+            selectedReferenceRow = null;
+            canvas.Children.Clear();
+            activity.Text = DeskTitles[id];
+            MountDesk();
+            return;
+        }
+#endif
         var layoutId = id;
 #if !ADMIN
         layoutId = MerchantLayoutId(id);

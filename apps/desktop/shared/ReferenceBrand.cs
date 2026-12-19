@@ -30,7 +30,9 @@ public sealed partial class InterfaceWindow
         var root=new DockPanel {Margin=new Thickness(16),FlowDirection=FlowDirection.RightToLeft};
         var search=new TextBox {Margin=new Thickness(0,0,0,10),Padding=new Thickness(8),ToolTip="بحث في فهرس المراجعة"};DockPanel.SetDock(search,Dock.Top);root.Children.Add(search);
         var options=screens.Select(s=>new ScreenOption(Text(s,"id"),Text(s,"title"))).ToList();
-#if !ADMIN
+#if ADMIN
+        if(liveMode) options.AddRange(DeskTitles.Where(x=>!options.Any(o=>o.Id==x.Key)).Select(x=>new ScreenOption(x.Key,x.Value)));
+#else
         if(liveMode)
         {
             options.Add(new ScreenOption(MerchantNoticesScreen,"الإشعارات"));

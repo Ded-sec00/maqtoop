@@ -49,42 +49,63 @@ public sealed partial class InterfaceWindow
             if (!liveGuard.IsCurrent(stamp)) return;
             liveAdminDrafts.Clear(); liveAdminDrafts.AddRange(drafts.Items);
 
-            var accs = await liveApi.GetJsonArrayAsync(token, ["v1", "accounts"]);
-            if (!liveGuard.IsCurrent(stamp)) return;
-            liveAccounts.Clear();
-            foreach (var node in accs)
+            try
             {
-                var o = node!.AsObject();
-                liveAccounts.Add(new AdminAccountItem(
-                    o["id"]!.GetValue<string>(), o["loginName"]!.GetValue<string>(),
-                    o["identityId"]!.GetValue<string>(), o["role"]!.GetValue<string>(),
-                    o["active"]!.GetValue<bool>(), o["merchantId"]?.GetValue<string>(),
-                    o["customerId"]?.GetValue<string>(), o["displayName"]?.GetValue<string>() ?? ""));
-            }
-
-            var skusJson = await liveApi.GetJsonAsync(token, ["v1", "admin", "catalog", "skus"]);
-            if (!liveGuard.IsCurrent(stamp)) return;
-            liveSkus.Clear();
-            if (skusJson["items"] is JsonArray sa)
-                foreach (var n in sa) liveSkus.Add(new(n!["skuId"]!.GetValue<string>(), n["name"]!.GetValue<string>()));
-
-            var offersJson = await liveApi.GetJsonAsync(token, ["v1", "admin", "catalog", "offers"]);
-            if (!liveGuard.IsCurrent(stamp)) return;
-            liveOffers.Clear();
-            if (offersJson["items"] is JsonArray oa)
-            {
-                foreach (var n in oa)
+                var accs = await liveApi.GetJsonArrayAsync(token, ["v1", "accounts"]);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                liveAccounts.Clear();
+                foreach (var node in accs)
                 {
-                    var o = n!.AsObject();
-                    liveOffers.Add(new(
-                        o["offerId"]!.GetValue<string>(), o["stockId"]!.GetValue<string>(),
-                        o["branchId"]!.GetValue<string>(), o["merchantId"]!.GetValue<string>(),
-                        o["merchantName"]!.GetValue<string>(), o["skuId"]!.GetValue<string>(),
-                        o["onHand"]!.GetValue<int>(), o["supplyAmount"]!.GetValue<string>(),
-                        o["commissionRate"]!.GetValue<string>(), o["eligible"]!.GetValue<bool>()));
+                    var o = node!.AsObject();
+                    liveAccounts.Add(new AdminAccountItem(
+                        o["id"]!.GetValue<string>(), o["loginName"]!.GetValue<string>(),
+                        o["identityId"]!.GetValue<string>(), o["role"]!.GetValue<string>(),
+                        o["active"]!.GetValue<bool>(), o["merchantId"]?.GetValue<string>(),
+                        o["customerId"]?.GetValue<string>(), o["displayName"]?.GetValue<string>() ?? ""));
                 }
+                deskAccountsFailed = false;
+            }
+            catch (Exception error)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(error, stamp)) return;
+                liveAccounts.Clear();
+                deskAccountsFailed = true;
             }
 
+            try
+            {
+                var skusJson = await liveApi.GetJsonAsync(token, ["v1", "admin", "catalog", "skus"]);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                liveSkus.Clear();
+                if (skusJson["items"] is JsonArray sa)
+                    foreach (var n in sa) liveSkus.Add(new(n!["skuId"]!.GetValue<string>(), n["name"]!.GetValue<string>()));
+
+                var offersJson = await liveApi.GetJsonAsync(token, ["v1", "admin", "catalog", "offers"]);
+                if (!liveGuard.IsCurrent(stamp)) return;
+                liveOffers.Clear();
+                if (offersJson["items"] is JsonArray oa)
+                {
+                    foreach (var n in oa)
+                    {
+                        var o = n!.AsObject();
+                        liveOffers.Add(new(
+                            o["offerId"]!.GetValue<string>(), o["stockId"]!.GetValue<string>(),
+                            o["branchId"]!.GetValue<string>(), o["merchantId"]!.GetValue<string>(),
+                            o["merchantName"]!.GetValue<string>(), o["skuId"]!.GetValue<string>(),
+                            o["onHand"]!.GetValue<int>(), o["supplyAmount"]!.GetValue<string>(),
+                            o["commissionRate"]!.GetValue<string>(), o["eligible"]!.GetValue<bool>()));
+                    }
+                }
+                deskStockFailed = false;
+            }
+            catch (Exception error)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(error, stamp)) return;
+                liveSkus.Clear(); liveOffers.Clear();
+                deskStockFailed = true;
+            }
+
+            deskCommerceFailed = false;
             try
             {
                 var ordJson = await liveApi.GetJsonAsync(token, ["v1", "admin", "orders"]);
@@ -106,7 +127,15 @@ public sealed partial class InterfaceWindow
                     foreach (var n in msgArr) if (n is JsonObject obj) liveAdminMessages.Add((JsonObject)obj.DeepClone());
                 }
             }
-            catch { }
+            catch (Exception error)
+            {
+                if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(error, stamp)) return;
+                liveAdminOrders.Clear();
+                liveAdminMessages.Clear();
+                liveAdminCouriers.Clear();
+                deskCommerceFailed = true;
+            }
+            if (!liveGuard.IsCurrent(stamp)) return;
 
             if (localDemoMode)
             {
@@ -115,11 +144,14 @@ public sealed partial class InterfaceWindow
                 liveAdminCashSaleCount = sales["items"]?.AsArray().Count ?? 0;
             }
 
+            deskRefreshFailed = false;
             if (current is "A11" or "A08" or "A46" or "A02" or "A03" or "A06" or "A07" or "A09" or "A48") Navigate(current, false);
         }
         catch (Exception ex)
         {
-            if (liveGuard.HandleDenied(ex, stamp)) return;
+            if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
+            deskRefreshFailed = true;
+            if (DeskTitles.ContainsKey(current)) MountDesk();
             activity.Text = ex.Message;
         }
     }
@@ -213,9 +245,14 @@ public sealed partial class InterfaceWindow
         var idx = selectedReferenceRow != null ? tbl.All.IndexOf(selectedReferenceRow) : 0;
         if (idx < 0 || idx >= liveAdminOrders.Count)
         { ShowLiveMessage("إسناد المندوب", "لا توجد طلبات محددة للإسناد."); return; }
+        AssignDeskCourier(liveAdminOrders[idx]["orderId"]!.ToString());
+    }
+
+    void AssignDeskCourier(string orderId)
+    {
+        if (liveGuard == null || liveApi == null) return;
         if (liveAdminCouriers.Count == 0)
         { ShowLiveMessage("إسناد المندوب", "أنشئ حساب مندوب نشط من شاشة الموظفين أولًا."); return; }
-        var orderId = liveAdminOrders[idx]["orderId"]!.ToString();
         DesktopPick($"اختر مندوبًا للطلب #{orderId}", liveAdminCouriers.Select(c => $"{c["login"]} · {c["displayName"]}"), chosen =>
         {
             var login = chosen.Split('·')[0].Trim();
@@ -253,9 +290,9 @@ public sealed partial class InterfaceWindow
                 liveAdminImages.Add(ImageUtil.FromBytes(bytes));
             }
             await RefreshAdminLiveAsync();
+            if (!liveGuard.IsCurrent(stamp)) return;
             liveSelectedAdminDraft = fresh;
             Navigate("A09", true);
-            ShowAdminWarrantyAndReviewDialog(liveSelectedAdminDraft);
         }
         catch (Exception ex)
         {
@@ -739,7 +776,12 @@ public sealed partial class InterfaceWindow
         { ShowLiveMessage("إدارة الحسابات", "حدد حسابًا من الجدول أولًا."); return; }
         var idx = tbl.All.IndexOf(selectedReferenceRow);
         if (idx < 0 || idx >= liveAccounts.Count) return;
-        var target = liveAccounts[idx];
+        ToggleDeskAccount(liveAccounts[idx]);
+    }
+
+    void ToggleDeskAccount(AdminAccountItem target)
+    {
+        if (liveGuard == null || liveApi == null) return;
         var enable = !target.Active;
         var stamp = liveGuard.Capture();
         if (stamp == null) return;

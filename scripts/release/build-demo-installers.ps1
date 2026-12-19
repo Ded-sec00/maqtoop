@@ -8,6 +8,7 @@ param(
     [ValidateSet(14393, 17763)][int] $MinimumWindowsBuild = 17763,
     [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')]
     [string] $Version = '0.1.0',
+    [switch] $LocalSuite,
     [switch] $PublishOnly
 )
 
@@ -89,10 +90,11 @@ Copy-Item -LiteralPath (Join-Path $coreRoot $runtimeVersion) -Destination (Join-
 Copy-Item -LiteralPath (Join-Path $desktopRoot $runtimeVersion) -Destination (Join-Path $desktopRuntime 'shared/Microsoft.WindowsDesktop.App') -Recurse
 Copy-Item -LiteralPath (Join-Path $DotnetRoot 'LICENSE.txt'), (Join-Path $DotnetRoot 'ThirdPartyNotices.txt') -Destination $desktopRuntime
 
-foreach ($role in 'Admin', 'Merchant') {
+$rolesToPublish = if ($LocalSuite) { @('Admin', 'Merchant', 'LocalHost') } else { @('Admin', 'Merchant') }
+foreach ($role in $rolesToPublish) {
     $assembly = "Maqtoop.$role"
     $project = Join-Path $repoRoot "apps/desktop/$assembly/$assembly.csproj"
-    $appPayload = Join-Path $buildRoot ($role.ToLowerInvariant())
+    $appPayload = Join-Path $buildRoot $(if ($role -eq 'LocalHost') { 'host' } else { $role.ToLowerInvariant() })
     $buildProperties = @('-p:UseArtifactsOutput=true', "-p:ArtifactsPath=$(Join-Path $buildRoot 'artifacts')")
     & $dotnet restore $project --configfile $nugetConfig @buildProperties
     if ($LASTEXITCODE -ne 0) { throw "Restoring $assembly failed with exit code $LASTEXITCODE." }
@@ -108,10 +110,21 @@ foreach ($role in 'Admin', 'Merchant') {
     }
 }
 
-Write-Output "Published both $Architecture applications with private .NET $runtimeVersion in $buildRoot"
+Write-Output "Published $Architecture applications ($($rolesToPublish -join ', ')) with private .NET $runtimeVersion in $buildRoot"
 if ($PublishOnly) { return }
 
 $setupOutput = [IO.Directory]::CreateDirectory((Join-Path $buildRoot 'setup')).FullName
+if ($LocalSuite) {
+    if ($Architecture -ne 'x64') { throw 'Local suite requires x64.' }
+    $installer = Join-Path $PSScriptRoot 'maqtoop-local-suite.iss'
+    $name = 'Maqtoop-Local-Suite-x64'
+    & $InnoCompiler '/Q' "/O$setupOutput" "/F$name" "/DAppVersion=$Version" "/DPayload=$buildRoot" "/DRuntime=$demoRuntime" $installer
+    if ($LASTEXITCODE -ne 0) { throw 'Building local suite failed' }
+    $folder = [IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($OutputDirectory)).FullName
+    Copy-Item -LiteralPath "$setupOutput/$name.exe" -Destination $folder -Force
+    Get-Item -LiteralPath "$folder/$name.exe"
+    return
+}
 $installer = Join-Path $PSScriptRoot 'maqtoop-demo.iss'
 $setups = foreach ($role in 'Admin', 'Merchant') { "$role-Setup-$Architecture.exe" }
 foreach ($role in 'Admin', 'Merchant') {

@@ -131,6 +131,7 @@ internal static class LiveTests
             Check(probe.ScreenId == "A01");
             await EnterCredentials(probe.Window, a.Data["admin"]!, "حساب الموظف", () => probe.ScreenId == "A02");
             Check(probe.ScreenId == "A02");
+            await CheckAdminWorkspace(probe,a);
             probe.Navigate("A08");
             probe.Window.UpdateLayout();
             Check(probe.ScreenId == "A08" && probe.TableRows > 0);
@@ -176,6 +177,101 @@ internal static class LiveTests
     static void Render(Window window,string role,Action<DependencyObject[]> interact) {
         try {Step="show-window";window.ShowActivated=false;window.Show();window.UpdateLayout();var nodes=Descendants(window).ToArray();Step="native-controls";Check(window.FlowDirection==FlowDirection.RightToLeft&&nodes.OfType<TextBox>().Any()&&nodes.OfType<PasswordBox>().Any()&&nodes.OfType<Button>().Count()>=3);interact(nodes);window.UpdateLayout();Step="render-window";var bitmap=new RenderTargetBitmap(Math.Max(1,(int)window.ActualWidth),Math.Max(1,(int)window.ActualHeight),96,96,PixelFormats.Pbgra32);bitmap.Render(window);Check(bitmap.PixelWidth>500&&bitmap.PixelHeight>400);Step="save-screenshot";SaveScreenshot(bitmap,role);Evidence[role+"WpfRendered"]=true;}finally{window.Close();}
     }
+    static async Task CheckAdminWorkspace(AdminInterfaceProbe probe, Fixture fixture)
+    {
+        var window = probe.Window;
+        var ids = Enumerable.Range(2,37).Concat(Enumerable.Range(45,42)).Select(n => $"A{n:00}").ToArray();
+        Check(ids.Length == 79);
+        Button ButtonNamed(string name) => Descendants(window).OfType<Button>().First(x => x.IsVisible && AutomationProperties.GetName(x)==name);
+        void Click(string name)
+        {
+            ButtonNamed(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+        }
+        void Capture(string id)
+        {
+            var image = new RenderTargetBitmap((int)window.ActualWidth,(int)window.ActualHeight,96,96,PixelFormats.Pbgra32);
+            image.Render(window);
+            SaveScreenshot(image,"desk-"+id);
+        }
+        window.UpdateLayout();
+        Step="dashboard-rail";
+        Click("المالية والتسويات");
+        Click("دليل الحسابات");
+        Check(probe.ScreenId=="A69");
+        await window.Dispatcher.InvokeAsync(window.UpdateLayout, System.Windows.Threading.DispatcherPriority.ContextIdle);
+        Capture("expanded");
+        foreach (string id in ids)
+        {
+            Step="navigate-"+id;
+            probe.Navigate(id);
+            window.UpdateLayout();
+            Check(probe.ScreenId == id);
+            Check(Descendants(window).OfType<Button>().Any(x=>x.IsVisible && AutomationProperties.GetName(x)=="تسجيل الخروج"));
+            Check(!Descendants(window).OfType<TextBlock>().Any(x=>x.IsVisible && x.Text.Contains("PAY-8407")));
+            Capture(id);
+            if(id=="A54")
+            {
+                Step="inventory-preview";
+                Click("معاينة");
+                Check(Descendants(window).OfType<TextBlock>().Any(x=>x.Text.StartsWith("أدخل ")));
+                foreach(var (field, value) in new[]{("رمز الصنف","ABC"),("الكمية الدفترية","١٢"),("الكمية الفعلية","10"),("سبب الفرق","قياس"),("المسؤول","اختبار")})
+                    Descendants(window).OfType<TextBox>().First(x=>AutomationProperties.GetName(x)==field).Text=value;
+                Click("معاينة");
+                Check(Descendants(window).OfType<TextBlock>().Any(x=>x.Text=="فرق الجرد: -2"));
+            }
+            if(id is "A08" or "A20" or "A54")await Task.Yield();
+        }
+        Step="desk-read-interruption";
+        try
+        {
+            await fixture.Control("/interrupt-admin-read",true);
+            await probe.RefreshAsync();
+            foreach (string id in ids)
+            {
+                Step="load-error-"+id;
+                probe.Navigate(id);
+                window.UpdateLayout();
+                Check(probe.ScreenId==id && ButtonNamed("إعادة المحاولة").IsEnabled);
+                Check(Descendants(window).OfType<TextBlock>().Any(t=>t.Text.StartsWith("تعذّر تحديث بيانات الإدارة")));
+                Check(!Descendants(window).OfType<Button>().Any(t=>AutomationProperties.GetName(t)=="حفظ مسودة"));
+                Capture("error-"+id);
+            }
+        }
+        finally { await fixture.Control("/resume-admin-read",true); }
+        Step="desk-retry";
+        var retryButton=ButtonNamed("إعادة المحاولة");
+        Click("إعادة المحاولة");
+        using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(25)))
+        {
+            do
+            {
+                await Task.Delay(50,deadline.Token);
+                window.UpdateLayout();
+                Step="desk-retry-"+probe.ScreenId;
+                if(!retryButton.IsVisible && Descendants(window).OfType<Button>().Any(t=>t.IsVisible &&
+                    AutomationProperties.GetName(t)=="إعادة المحاولة"))
+                {
+                    Capture("retry-failed");
+                    throw new InvalidOperationException("The retry returned a second error");
+                }
+            } while(retryButton.IsVisible || !Descendants(window).OfType<Button>()
+                .Any(t=>t.IsVisible && t.IsEnabled && AutomationProperties.GetName(t)=="حفظ مسودة"));
+            await window.Dispatcher.InvokeAsync(window.UpdateLayout,System.Windows.Threading.DispatcherPriority.ContextIdle);
+            Capture("recovered");
+        }
+        Step="desk-retry-loaded";
+        Check(probe.ScreenId=="A86" && ButtonNamed("حفظ مسودة").IsEnabled);
+        Check(!Descendants(window).OfType<TextBlock>().Any(t=>t.IsVisible && t.Text.StartsWith("تعذّر تحديث بيانات الإدارة")));
+        Step="desk-back";
+        probe.Navigate("A06");
+        window.UpdateLayout();
+        Click("جرد المخزن وتسوية الفروقات");
+        Check(probe.ScreenId=="A54");
+        Click("رجوع");
+        Check(probe.ScreenId=="A06");
+    }
+
     static void SaveScreenshot(BitmapSource bitmap,string role) {
         var directory=Environment.GetEnvironmentVariable("MAQTOOP_DESKTOP_SCREENSHOTS");if(string.IsNullOrWhiteSpace(directory))return;
         var target=Path.GetFullPath(directory);var temp=Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;

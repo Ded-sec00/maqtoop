@@ -176,9 +176,10 @@ export function createApi(config) {
   const handleCatalog = config.catalog?.enabled
     ? createCatalog({gateway,actorPool,configuredLogins:Object.keys(config.actors),testHooks:config.testHooks,demo:catalogDemo}) : null;
   const merchantEnabled = config.catalog?.enabled === true && config.merchantOperations === true;
-  const handleDemo = catalogDemo || merchantEnabled
+  const draftsEnabled = config.catalog?.enabled === true && config.adminDrafts === true;
+  const handleDemo = catalogDemo || merchantEnabled || draftsEnabled
     ? createDemoRoutes({gateway,actorPool,configuredLogins:Object.keys(config.actors),
-        localDemo:catalogDemo && config.localDesktopDemo,merchantOnly:!catalogDemo}) : null;
+        localDemo:catalogDemo && config.localDesktopDemo,merchantOnly:!catalogDemo, merchantEnabled, draftsEnabled}) : null;
   let timer;
   let worker;
   let closing = false;
@@ -212,7 +213,7 @@ export function createApi(config) {
         return;
       }
       if (config.localDesktopDemo && (request.method === 'POST' || request.method === 'PATCH')) {
-        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$|inventory\/|operations\/)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
+        const desktopOperation = /^\/v1\/(?:auth\/|accounts(?:\/|$)|admin\/(?:accounts|merchants|branches|identities|catalog|orders|acceptance|drafts|local-demo)(?:\/|$)|merchant\/(?:catalog\/|pos$|batches$|inventory\/|operations\/)|customer\/(?:addresses|warranty-claims)$|quotes(?:\/|$)|checkouts\/|courier\/orders\/[^/]+\/handoffs$)/.test(url.pathname);
         if (!desktopOperation) {
           throw new HttpError(403, 'DEMO_OPERATION_DISABLED', 'هذا الإجراء خارج نطاق نسخة Windows التجريبية');
         }

@@ -17,6 +17,9 @@ public sealed partial class InterfaceWindow
 
     DesktopSheet CurrentDesktopSheet()
     {
+#if ADMIN
+        if(liveMode && deskSheet!=null)return deskSheet;
+#endif
         if(activeTables.FirstOrDefault() is { } table)
             return new DesktopSheet(table.Columns,table.Visible.Select(r=>r.Cells.ToArray()).ToList());
         var values=DesktopValues();
@@ -155,7 +158,12 @@ public sealed partial class InterfaceWindow
     {
         var sheet=CurrentDesktopSheet();
         var document=new FlowDocument {FontFamily=arabic,FontSize=12,FlowDirection=FlowDirection.RightToLeft,PagePadding=new Thickness(35)};
-        document.Blocks.Add(new Paragraph(new Run("مقطوب · "+Text(screens.Single(s=>Text(s,"id")==current),"title")))
+        var heading =
+#if ADMIN
+            liveMode && DeskTitles.TryGetValue(current,out var deskTitle) ? deskTitle :
+#endif
+            Text(screens.Single(s=>Text(s,"id")==current),"title");
+        document.Blocks.Add(new Paragraph(new Run("مقطوب · "+heading))
             {FontSize=20,FontWeight=FontWeights.Bold});
         document.Blocks.Add(new Paragraph(new Run("بيانات الجلسة المحلية")));
         foreach(var row in sheet.Rows)

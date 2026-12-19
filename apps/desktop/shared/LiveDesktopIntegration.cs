@@ -18,8 +18,18 @@ public sealed partial class InterfaceWindow
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Maqtoop", role, "api-url.txt");
 
+    static string ConnectedFile => Path.Combine(AppContext.BaseDirectory,"connected-url.txt");
+    static bool ConnectedInstall => File.Exists(ConnectedFile);
     internal static InterfaceWindow OpenSignIn(string role)
     {
+        if (ConnectedInstall || Environment.GetCommandLineArgs().Contains("--connected"))
+        {
+            var configured=File.ReadAllText(ConnectedFile).Trim();
+            if (!Uri.TryCreate(configured,UriKind.Absolute,out var server) ||
+                !CatalogApi.IsSupportedBaseUri(server) || server.Scheme!=Uri.UriSchemeHttps || server.IsLoopback)
+                throw new InvalidOperationException("عنوان خادم الشبكة غير صالح.");
+            return new InterfaceWindow(role,server);
+        }
         var preference = ApiAddressPreference(role);
         var packaged = Path.Combine(AppContext.BaseDirectory, "api-url.txt");
         var localAddress = new Uri("http://127.0.0.1:3000");
@@ -158,7 +168,7 @@ public sealed partial class InterfaceWindow
             host.Children.Add(livePrivacyCover);
             signIn = new SignInView(role, ReferenceIcon("i-eye", ColorBrush("#5b6069")),
                 ReferenceIcon("i-user", ColorBrush("#68758a")),
-                SignInFromFormAsync, localDemoMode ? null : ShowLiveServerDialogAsync);
+                SignInFromFormAsync, localDemoMode || ConnectedInstall ? null : ShowLiveServerDialogAsync);
             host.Children.Add(signIn);
             HookLiveWindowLifecycle();
             Content = host;
@@ -193,6 +203,13 @@ public sealed partial class InterfaceWindow
                     if (current=="M45" && SelectedSale() is { } receipt) ShowLocalInvoice(receipt);
                     else if (IsMerchantRegister(current) && activeTables.FirstOrDefault()?.Visible.Count>0) PrintMerchantRegister();
                     else ShowLiveMessage("الطباعة","افتح فاتورة بيع أو كشفًا يحتوي على سجلات للطباعة.");
+                    return;
+                }
+#endif
+#if ADMIN
+                if (liveMode && deskSheet is not {Rows.Count: > 0})
+                {
+                    ShowLiveMessage("الطباعة","افتح جدولاً يحتوي على نتائج للطباعة.");
                     return;
                 }
 #endif
@@ -349,6 +366,7 @@ public sealed partial class InterfaceWindow
         referenceTables.Clear();
         selectedReferenceRow = null;
 #if ADMIN
+        ClearDesk();
         liveMerchants.Clear();
         liveMerchantBranches.Clear();
         liveAdminDrafts.Clear();
@@ -653,7 +671,7 @@ public sealed partial class InterfaceWindow
 
     async Task ShowLiveServerDialogAsync()
     {
-        if (liveApi == null || localDemoMode) return;
+        if (liveApi == null || localDemoMode || ConnectedInstall) return;
         var ready = await liveApi.ReadyAsync();
         var body = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
         body.Children.Add(new TextBlock
@@ -1005,7 +1023,11 @@ public sealed partial class InterfaceWindow
     }
 
     internal string LiveScreenId => current;
-    internal int LiveTableRows => activeTables.Count > 0 ? activeTables[0].All.Count : 0;
+    internal int LiveTableRows =>
+#if ADMIN
+        liveMode ? deskCount :
+#endif
+        activeTables.Count > 0 ? activeTables[0].All.Count : 0;
     internal double LiveScrollOffset => liveScrollViewer.VerticalOffset;
     internal void SetLiveScrollOffset(double offset) => liveScrollViewer.ScrollToVerticalOffset(offset);
     internal string? LiveToken => liveGuard?.Current?.Token;

@@ -1,5 +1,6 @@
 // Verify an installed (or staged) runtime using an isolated disposable database.
 import assert from 'node:assert/strict';
+import { verifyPosting } from './verify-admin-posting.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -89,12 +90,13 @@ async function nativeCases(mode, expected) {
   return report.count;
 }
 
-async function cleanCounts() {
+async function cleanCounts(posting = false) {
   const config = JSON.parse(await readFile(path.join(env.MAQTOOP_LOCAL_DEMO_HOME, 'local-runtime.json'), 'utf8'));
   const owner = new Client({ host: '127.0.0.1', port: config.port, database: 'maqtoop_local_demo',
     user: 'maqtoop_local_owner', password: config.ownerPassword });
   try {
     await owner.connect();
+    if (posting) return await verifyPosting(owner,settings);
     const counts = (await owner.query(`select
       (select count(*)::int from purchase_api.account) accounts,
       (select count(*)::int from purchase.merchant) merchants,
@@ -133,9 +135,10 @@ try {
   await stopServer();
   assert.deepEqual(await startServer(), { needsAdmin: false });
   const phase2 = await nativeCases('--handover-phase2', 2);
+  const posting = await cleanCounts(true);
   await stopServer();
   assert.equal((await cli('stop')).code, 0);
-  const result = { ok: true, architecture: process.arch, counts, migrations, wizard, phase1, phase2, duplicateAdminRejected: true, unauthenticatedPublicationAndPosRejected: true, unrelatedMutationBlocked: true };
+  const result = { ok: true, architecture: process.arch, counts, migrations, wizard, phase1, phase2, posting, duplicateAdminRejected: true, unauthenticatedPublicationAndPosRejected: true, unrelatedMutationBlocked: true };
   await writeFile(path.join(evidence, 'verification.json'), JSON.stringify(result, null, 2));
   console.log(JSON.stringify(result));
 } finally {

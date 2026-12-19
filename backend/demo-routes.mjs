@@ -147,7 +147,7 @@ function routeDemo(method, pathname) {
   return null;
 }
 
-export function createDemoRoutes({ gateway, actorPool, configuredLogins, localDemo = false, merchantOnly = false }) {
+export function createDemoRoutes({ gateway, actorPool, configuredLogins, localDemo = false, merchantOnly = false, merchantEnabled = merchantOnly, draftsEnabled = false }) {
   const allowed = new Set(configuredLogins);
   const validNoticeId = id => typeof id === 'string' &&
     /^(?:review|published):[0-9a-f-]{36}:[1-9][0-9]{0,9}$|^(?:paid|cod|pickup|delivered):[1-9][0-9]{0,18}$/.test(id);
@@ -163,7 +163,11 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins, localDe
     ]).get(url.pathname);
     const inventory = /^\/v1\/merchant\/inventory\/([1-9][0-9]{0,17})$/.exec(url.pathname);
     const operations = /^\/v1\/merchant\/operations\/([1-9][0-9]{0,17})$/.exec(url.pathname);
-    const route = operations && ['GET','POST'].includes(request.method)
+    const execute = /^\/v1\/admin\/drafts\/(A[0-9]{2})\/execute$/.exec(url.pathname);
+    const draft = execute || /^\/v1\/admin\/drafts\/(A[0-9]{2})$/.exec(url.pathname);
+    const route = draft && ['GET','POST'].includes(request.method)
+      ? { mode: request.method === 'POST' ? 'write' : 'read', op: 'admin/draft', params: {} }
+      : operations && ['GET','POST'].includes(request.method)
       ? { mode: request.method === 'POST' ? 'write' : 'read', op: 'merchant/operations', params: {} }
       : inventory && ['GET','POST'].includes(request.method)
       ? { mode: request.method === 'POST' ? 'write' : 'read', op: 'merchant/inventory', params: {} }
@@ -175,7 +179,9 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins, localDe
       : routeDemo(request.method, url.pathname);
     if (!route) return null;
     // Opting in to merchant tools must never expose the simulation, acceptance or consumer endpoints.
-    if (merchantOnly && !workspace && !inventory && !operations && !notices && !markNotice &&
+    if (merchantOnly && draft && !draftsEnabled) return null;
+    if (merchantOnly && !draft && !merchantEnabled) return null;
+    if (merchantOnly && !draft && !workspace && !inventory && !operations && !notices && !markNotice &&
         !['merchant/orders','merchant/pos-list','merchant/batches-list','merchant/pos-create'].includes(route.op)) return null;
 
     const before = url.searchParams.get('before');
@@ -233,7 +239,13 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins, localDe
       tx = true;
       let status = 200;
       let resultBody;
-      if (operations) {
+      if (draft) {
+        if (login !== 'mq_demo_admin') throw new AuthError(403, 'ACCESS_DENIED', 'للمسؤول فقط');
+        const res = await client.query(execute ? 'select purchase_api.admin_execute($1,$2,$3,$4) as body'
+          : 'select purchase_api.admin_draft($1,$2,$3,$4) as body',
+          [draft[1], JSON.stringify(body), tokenHash, route.mode === 'write' ? key : null]);
+        resultBody = res.rows[0].body;
+      } else if (operations) {
         if (route.mode === 'write') {
           const fields = {
             open:['amount'],close:['shift','expected','counts','note'],
@@ -358,6 +370,13 @@ export function createDemoRoutes({ gateway, actorPool, configuredLogins, localDe
       return { operation: 'demo/' + route.op, status };
     } catch (error) {
       if (tx) await client.query('rollback').catch(() => {});
+      if (execute && error.code === '42501') throw new AuthError(403,'ACCESS_DENIED','صلاحية الترحيل مطلوبة');
+      if (execute && error.code === '23505') throw new AuthError(409,'DUPLICATE_DOCUMENT','مرجع مكرر أو فترة متداخلة');
+      if (execute && error.code === '40001') throw new AuthError(409,'STALE_DOCUMENT','تغيرت النسخة أو كمية المخزون');
+      if (execute && error.message==='INSUFFICIENT_CASH') throw new AuthError(409,'INSUFFICIENT_CASH','رصيد الصندوق غير كاف');
+      if (execute && error.message==='MISSING_CONTROL') throw new AuthError(409,'MISSING_CONTROL','أكمل حسابات الرقابة لهذه العملة');
+      if (draft && ['22023','22003','23514','23503','22007','22008','22P02'].includes(error.code)) throw badInput();
+      if (draft && error.code === '40001') throw new AuthError(409,'STALE_DRAFT','استرجع آخر نسخة قبل الحفظ');
       if (operations && error.code==='23505') throw new AuthError(409,'DUPLICATE_RECORD','السجل موجود بالفعل');
       if (operations && ['SHIFT_CHANGED','EXPLAIN_DIFFERENCE','CASE_PENDING','INSUFFICIENT_FUNDS','OFFER_OVERLAP','STOCK_CHANGED'].includes(error.message))
         throw new AuthError(409,error.message,'راجع الرصيد أو الطلب قبل المتابعة');

@@ -3,5 +3,6 @@
   <Project Path="Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj" />
   <Project Path="Maqtoop.Admin/Maqtoop.Admin.csproj" />
   <Project Path="Maqtoop.Merchant/Maqtoop.Merchant.csproj" />
+  <Project Path="Maqtoop.LocalHost/Maqtoop.LocalHost.csproj" />
   <Project Path="Maqtoop.Desktop.Tests/Maqtoop.Desktop.Tests.csproj" />
 </Solution>

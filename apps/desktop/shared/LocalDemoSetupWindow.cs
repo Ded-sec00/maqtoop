@@ -15,7 +15,11 @@ internal partial class LocalDemoSetupWindow : Window
         var runtime = LocalDemoRuntime.ForRole(role);
         var signIn = InterfaceWindow.OpenLocalDemoSignIn(role);
         var setup = new LocalDemoSetupWindow(signIn.FontFamily,
-            async cancellationToken => await runtime.EnsureRunningAsync(cancellationToken) && role == "admin",
+            async cancellationToken => {
+                var needsAdmin = await runtime.EnsureRunningAsync(cancellationToken);
+                if (needsAdmin && role != "admin") throw new InvalidOperationException("ADMIN_SETUP_REQUIRED");
+                return needsAdmin;
+            },
             runtime.CreateAdminAsync);
         var shutdownMode = app.ShutdownMode;
         bool ready;
@@ -67,6 +71,10 @@ internal partial class LocalDemoSetupWindow : Window
             Account.Focus();
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (InvalidOperationException ex) when (ex.Message == "ADMIN_SETUP_REQUIRED")
+        {
+            ShowStartupError("افتح إدارة مقطوب أولًا لإنشاء حساب المدير وحساب التاجر ثم أعد المحاولة.");
+        }
         catch (FileNotFoundException)
         {
             ShowStartupError("تعذر العثور على ملفات التشغيل المحلي. ثبّت نسخة الإدارة التجريبية ثم أعد فتح التطبيق.");

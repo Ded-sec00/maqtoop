@@ -129,7 +129,12 @@ try {
     provider:{ baseUrl:'http://127.0.0.1:1',webhookSecret:secret() }, workerIntervalMs:0,catalog:{enabled:true},audit:()=>{},testHooks });
   await api.listen({host:'127.0.0.1',port:0});
   const mutationRequests = {};
+  let interruptAdminRead = false;
   api.server.prependListener('request', req => {
+    if (interruptAdminRead && req.method==='GET' && req.url.split('?')[0]==='/v1/admin/catalog/merchants') {
+      req.socket.destroy();
+      return;
+    }
     if (['POST','PATCH'].includes(req.method) && req.url?.startsWith('/v1/merchant/catalog/')) {
       const operation = req.url.endsWith('/submit') ? 'submit' : req.url.endsWith('/withdraw') ? 'withdraw'
         : req.url==='/v1/merchant/catalog/media' ? 'upload' : req.url==='/v1/merchant/catalog/submissions' ? 'create' : 'update';
@@ -201,6 +206,9 @@ try {
         // Close API pools before PostgreSQL, avoiding unhandled pool errors
         // and a forced Windows job termination halfway through DB shutdown.
         res.once('finish',()=>{close().then(()=>process.exit(0),()=>process.exit(1));});
+      } else if (req.method==='POST' && ['/interrupt-admin-read','/resume-admin-read'].includes(req.url)) {
+        interruptAdminRead=req.url==='/interrupt-admin-read';
+        output={interrupted:interruptAdminRead};
       } else if (req.method==='GET' && req.url==='/invariants') output=await invariants();
       else if (req.method==='GET' && url.pathname==='/counts') {
         output={};const id=url.searchParams.get('id');assert(!id||/^[a-f0-9-]{36}$/.test(id));

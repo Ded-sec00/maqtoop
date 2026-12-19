@@ -255,6 +255,11 @@ async function bootstrap() {
          values ('maqtoop_local_first_admin', 'admin', true, 'mq_demo_admin', $1)`, [loginName]);
       await client.query(`insert into purchase_api.account(login_name, principal_login, password_hash)
          values ($1, 'maqtoop_local_first_admin', $2)`, [loginName, passwordHash]);
+      // Local bootstrap only. Later logins and migrations must not restore revoked grants.
+      await client.query(`insert into admin_ops.permission(actor,screen)
+          select id,unnest($1::text[]) from purchase_api.account
+          where principal_login='maqtoop_local_first_admin'`,
+        [['A10','A23','A24','A54','A55','A61','A69','A70','A75','A78','A79']]);
       await client.query('commit');
     } catch (error) {
       await client.query('rollback');

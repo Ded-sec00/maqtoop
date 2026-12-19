@@ -14,6 +14,8 @@
     <ProjectReference Include="../Maqtoop.Desktop.UI/Maqtoop.Desktop.UI.csproj"/>
   </ItemGroup>
   <ItemGroup>
+    <Resource Include="Assets/Mascot.jpg;Assets/Mascot.path" />
+    <Resource Include="../shared/LogoContours.json" Link="Assets/LogoContours.json" />
     <Compile Include="../shared/*.cs" Link="Shared/%(Filename)%(Extension)" />
     <Page Include="../shared/Views/*.xaml" Link="Views/%(Filename)%(Extension)" />
     <Content Include="../../../packages/maqtoop_ui/assets/**/*" Link="assets/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
