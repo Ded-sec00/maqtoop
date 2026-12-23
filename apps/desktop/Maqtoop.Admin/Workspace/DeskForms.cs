@@ -115,6 +115,7 @@ public sealed partial class InterfaceWindow
         savedSnapshot is {} saved && saved.Revision==currentRevision && saved.Hash==currentHash &&
         previewedSnapshot is {} previewed && previewed.Revision==currentRevision && previewed.Hash==currentHash;
 
+    Action? flushPendingDraft;
     void BindDraft(string id,Dictionary<string,TextBox> inputs,WrapPanel action,TextBlock note,List<Action>? onDraftUpdated=null)
     {
         var sourcePage=deskBody;
@@ -123,6 +124,42 @@ public sealed partial class InterfaceWindow
         var load=DeskButton("استرجاع المسودة",()=>{});
         action.Children.Add(save);
         action.Children.Add(load);
+        int changes=0;
+        var editingSession=liveGuard?.Capture();
+        Action? pending=null;
+        void CancelPending()
+        {
+            changes++;
+            if(ReferenceEquals(flushPendingDraft,pending))flushPendingDraft=null;
+            pending=null;
+        }
+        async Task ScheduleSave()
+        {
+            CancelPending();
+            var ticket=changes;
+            if (!inputs.Values.Any(box=>!string.IsNullOrWhiteSpace(box.Text)))
+            {
+                note.Text="الحقول فارغة. بقيت النسخة السابقة محفوظة.";
+                return;
+            }
+            note.Text="تغييرات بانتظار الحفظ…";
+            pending=flushPendingDraft=()=>{
+                if(ticket==changes && action.IsEnabled && editingSession!=null &&
+                   liveGuard?.IsCurrent(editingSession)==true) _=Transfer(true);
+            };
+            await Task.Delay(1800);
+            if(ticket!=changes || current!=id || !ReferenceEquals(sourcePage,deskBody))return;
+            if(!action.IsEnabled || liveGuard?.IsActive!=true)
+            {
+                note.Text="لم تُحفظ التغييرات بعد. تحقق من الجلسة ثم اختر حفظ مسودة.";
+                return;
+            }
+            await Transfer(true);
+        }
+        foreach(var input in inputs.Values)
+            input.TextChanged+=(_,_)=>{
+                if(!input.IsReadOnly && action.IsEnabled)_=ScheduleSave();
+            };
         save.Click+=async (_,_)=>await Transfer(true);
         load.Click+=async (_,_)=>await Transfer(false);
 
@@ -138,6 +175,7 @@ public sealed partial class InterfaceWindow
                 if(!string.IsNullOrWhiteSpace(box.Text)) fields[key]=box.Text.Trim();
             if(write && fields.Count==0){note.Text="أدخل حقلًا واحدًا على الأقل.";return;}
             if(!write && fields.Count!=0 && !ShowReferencePrompt(this,"استرجاع المسودة","استبدال المدخلات الحالية بالنسخة المحفوظة إن وجدت؟","استرجاع"))return;
+            CancelPending();
             action.IsEnabled=false;
             foreach(var box in inputs.Values)box.IsReadOnly=true;
             note.Text=write?"جارٍ حفظ المسودة…":"جارٍ الاسترجاع…";
@@ -153,7 +191,7 @@ public sealed partial class InterfaceWindow
                     result=await liveApi.SendJsonAsync(stamp.Session.Token,retry.Request);
                 }
                 else result=await liveApi.GetJsonAsync(stamp.Session.Token,path);
-                if(!liveGuard.IsCurrent(stamp)||sourcePage!=deskBody)return;
+                if(!liveGuard.IsCurrent(stamp)||(!write && sourcePage!=deskBody))return;
                 var revision=result["revision"]!.GetValue<int>();
                 var data=result["fields"]!.AsObject();
                 if(write && (revision<=0||!JsonNode.DeepEquals(data,fields)))throw new InvalidOperationException();
@@ -170,6 +208,7 @@ public sealed partial class InterfaceWindow
                     foreach(var (key,box) in inputs)box.Text=data[key]?.GetValue<string>()??"";
                 var savedHash=ComputeDeskFieldsHash(data.Select(p=>new KeyValuePair<string,string>(p.Key,p.Value?.GetValue<string>()??"")));
                 deskSavedSnapshots[id]=(revision,savedHash);
+                if(sourcePage!=deskBody)return;
                 if(onDraftUpdated!=null)foreach(var cb in onDraftUpdated)cb();
                 note.Text=(write?"حُفظت المسودة الخاصة":"استُرجعت المسودة الخاصة")+$" · النسخة {revision} · {(PostingHelp.ContainsKey(id)?"أعد المعاينة ثم تأكيد التنفيذ.":"لم تُنفذ العملية.")}";
             }
@@ -194,8 +233,8 @@ public sealed partial class InterfaceWindow
         var panel=new StackPanel();
         panel.Children.Add(Caption(form.Name,18,Ink,true));
         panel.Children.Add(Caption(PostingHelp.ContainsKey(id)
-            ?"احفظ المسودة، ثم عاينها وراجع التفاصيل قبل تأكيد التنفيذ. الترحيل يتطلب صلاحية مستقلة."
-            :"حفظ مسودة خاصة فقط. لا يُنفّذ هذا النموذج العملية. لا تدخل أسرارًا.",13,Muted));
+            ?"تُحفظ المدخلات تلقائيًا بعد توقفك عن الكتابة. انتظر تأكيد الحفظ ثم عاين التفاصيل قبل تأكيد التنفيذ."
+            :"تُحفظ المدخلات تلقائيًا كمسودة خاصة فقط. لا ينفّذ الحفظ العملية. لا تدخل أسرارًا.",13,Muted));
         var grid=new UniformGrid{Columns=ActualWidth<810?1:2,Margin=new Thickness(0,14,0,10)};
         var inputs=new Dictionary<string,TextBox>();
         var action=new WrapPanel();
@@ -213,8 +252,28 @@ public sealed partial class InterfaceWindow
                 box.BorderBrush=Paint(Line);note.Text="";preview.Children.Clear();
             };
             inputs.Add(field,box);
-            block.Children.Add(Caption(field,13,Muted,true));
-            block.Children.Add(box);
+            block.Children.Add(Caption(IsStockSelection(id,field) ? "دفعة المخزون" : field,13,Muted,true));
+            if(IsStockSelection(id,field))
+            {
+                var selection=Caption(PostingValue(id,field,box.Text),14,Ink,true);
+                selection.Margin=new Thickness(6,10,6,6);
+                System.Windows.Automation.AutomationProperties.SetName(selection,"الدفعة المختارة");
+                box.TextChanged+=(_,_)=>selection.Text=PostingValue(id,field,box.Text);
+                block.Children.Add(selection);
+            }
+            else if(field is "العملة" or "عملة المصدر" or "عملة الهدف" or "نوع السند")
+            {
+                var options=field=="نوع السند" ? new[]{new OptionItem("قبض","قبض"),new OptionItem("صرف","صرف"),new OptionItem("تحويل","تحويل")}
+                    : new[]{new OptionItem("YER","ريال يمني (YER)"),new OptionItem("SAR","ريال سعودي (SAR)"),new OptionItem("USD","دولار أمريكي (USD)")};
+                var picker=new ComboBox { ItemsSource=options,DisplayMemberPath="Label",SelectedValuePath="Id",
+                    MinHeight=37,Padding=new Thickness(8),Tag="desk-choice",ToolTip=field,SelectedValue=box.Text };
+                System.Windows.Automation.AutomationProperties.SetName(picker,field);
+                picker.SelectionChanged+=(_,_)=>{if(picker.SelectedValue is string value && !box.IsReadOnly)box.Text=value;};
+                box.TextChanged+=(_,_)=>picker.SelectedValue=box.Text;
+                picker.SetBinding(IsEnabledProperty,new System.Windows.Data.Binding("IsEnabled"){Source=action});
+                block.Children.Add(picker);
+            }
+            else block.Children.Add(box);
             grid.Children.Add(block);
         }
         action.Children.Add(DeskButton("معاينة",()=>{
@@ -225,6 +284,11 @@ public sealed partial class InterfaceWindow
                 var raw=box.Text.Trim();
                 bool numeric=DeskNumbers.Contains(name);
                 decimal amount=0;
+                if(IsStockSelection(id,name) && raw.Split(':').Length!=3)
+                {
+                    note.Text="اختر دفعة من المخزون قبل المعاينة.";
+                    return;
+                }
                 if(raw=="" || (numeric&&!DeskNumber(raw,out amount)) ||
                     (numeric&&name.StartsWith("عدد")&&amount!=decimal.Truncate(amount)))
                 {
@@ -235,7 +299,7 @@ public sealed partial class InterfaceWindow
             }
             note.Text="";
             preview.Children.Add(Caption("مراجعة المدخلات",16,Ink,true));
-            foreach(var (name,box) in inputs)preview.Children.Add(Caption(name+"   ·   "+box.Text.Trim(),14));
+            foreach(var (name,box) in inputs)preview.Children.Add(Caption(name+"   ·   "+PostingValue(id,name,box.Text.Trim()),14));
             preview.Children.Add(Caption(DeskCalculation(id,values),16,Ink,true));
             preview.BringIntoView();
         },true,"eye"));

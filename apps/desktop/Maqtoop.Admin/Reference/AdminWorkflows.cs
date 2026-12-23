@@ -150,7 +150,7 @@ public sealed partial class InterfaceWindow
         }
         catch(Exception error) when(error is System.IO.IOException or System.IO.InvalidDataException or System.Xml.XmlException or UnauthorizedAccessException)
         {
-            DesktopDetails(title,"ملف غير صالح: "+error.Message);
+            DesktopDetails(title,error.Message is "الملف المختار فارغ." or "حجم الملف يتجاوز 10 ميغابايت." or "استخدم أعمدة الكتالوج الصالحة في ملف Excel." or "ملف CSV لا يحتوي صفوف بيانات." or "صيغة الملف غير مدعومة لهذا الاستيراد." ? error.Message : "تعذّرت قراءة الملف. تأكد من صلاحية الملف وتطابق الأعمدة مع نموذج الاستيراد.");
         }
     }
 

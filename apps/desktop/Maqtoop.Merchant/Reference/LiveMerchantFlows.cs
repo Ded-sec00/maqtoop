@@ -27,9 +27,23 @@ public sealed partial class InterfaceWindow
         {
             var page = await liveApi.GetMerchantBranchesAsync(stamp.Session.Token);
             if (!liveGuard.IsCurrent(stamp)) return;
-            liveBranches.Clear(); liveBranches.AddRange(page.Items);
-            if (liveSelectedBranch != null && !liveBranches.Any(b => b.Id == liveSelectedBranch.Id))
-                liveSelectedBranch = null;
+            var branches=page.Items.ToList();
+            var branchCursors=new HashSet<string>();
+            while(page.HasMore)
+            {
+                if(page.NextCursor is not {} cursor || !branchCursors.Add(cursor))
+                    throw new InvalidOperationException("تعذّر إكمال قائمة الفروع. حدّث البيانات وأعد المحاولة.");
+                page=await liveApi.GetMerchantBranchesAsync(stamp.Session.Token,cursor:cursor);
+                if(!liveGuard.IsCurrent(stamp))return;
+                branches.AddRange(page.Items);
+            }
+            liveBranches.Clear();
+            liveBranches.AddRange(branches.DistinctBy(b=>b.Id));
+            if(liveSelectedBranch is {} activeBranch)
+            {
+                liveSelectedBranch=liveBranches.FirstOrDefault(b=>b.Id==activeBranch.Id);
+                if(liveSelectedBranch==null)ClearMerchantBranchContext();
+            }
             if (liveSelectedBranch == null && liveBranches.Count > 0)
                 liveSelectedBranch = liveBranches[0];
             if (liveSelectedBranch != null)
@@ -70,6 +84,7 @@ public sealed partial class InterfaceWindow
             await LoadAsync("batches", liveMerchantBatches, loaded => dashboardBatchesLoaded = loaded);
             if (!liveGuard.IsCurrent(stamp)) return;
             var inventoryBranch=liveSelectedBranch?.Id;
+            saleAvailability=null;
             inventory=null;
             if(inventoryBranch!=null)
             {
@@ -78,6 +93,18 @@ public sealed partial class InterfaceWindow
                     var snapshot=await liveApi.GetJsonAsync(stamp.Session.Token,["v1","merchant","inventory",inventoryBranch]);
                     if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=inventoryBranch)return;
                     inventory=snapshot;
+                }
+                catch(Exception ex){if(liveGuard.HandleDenied(ex,stamp) || !liveGuard.IsCurrent(stamp))return;}
+            }
+            if(localDemoMode && inventoryBranch!=null && inventory!=null)
+            {
+                try
+                {
+                    var response=await liveApi.GetJsonAsync(stamp.Session.Token,["v1","merchant","pos","products"]);
+                    if(!liveGuard.IsCurrent(stamp) || liveSelectedBranch?.Id!=inventoryBranch)return;
+                    var rows=response["items"]!.AsArray().OfType<JsonObject>()
+                        .Where(row=>Cell(row,"branchId")==inventoryBranch).ToArray();
+                    saleAvailability=(inventoryBranch,rows);
                 }
                 catch(Exception ex){if(liveGuard.HandleDenied(ex,stamp) || !liveGuard.IsCurrent(stamp))return;}
             }
@@ -104,7 +131,7 @@ public sealed partial class InterfaceWindow
                 trade.LoadFailed=true;
                 Navigate(current,false);
             }
-            activity.Text = ex.Message;
+            activity.Text = Maqtoop.Desktop.Core.OperatorMessage.For(ex);
         }
     }
 
@@ -208,9 +235,26 @@ public sealed partial class InterfaceWindow
             if (label == "إرسال للمراجعة") { _ = RunLiveActionAsync(SubmitMerchantLiveDraftAsync); return true; }
             if (label == "اقتراح وصف")
             {
-                ShowProductNotice("مساعد المحتوى", "رسالة إرشادية · التوليد التلقائي غير مربوط حاليًا",
-                    "أدخل المواصفات والضمان يدويًا أو استعمل تحرير المواصفات وخيارات الضمان.", "i-spark", "info",
-                    "يمكنك متابعة التحرير اليدوي أو فتح محرر المواصفات من الشاشة الرئيسية.");
+                ReadM37FieldsIntoLiveDraft();
+                var name=liveDraftContent["suggestedTitle"]?.ToString()?.Trim();
+                if(string.IsNullOrWhiteSpace(name))
+                {
+                    FocusMerchantControl("الاسم");
+                    ShowProductNotice("أدخل اسم المنتج","اقتراح وصف","اكتب اسم المنتج أولًا لتكوين وصف من مواصفاته.","i-alert","warning");
+                    return true;
+                }
+                var parts=new List<string>{name};
+                foreach(var (key,caption) in new[]{("color","اللون"),("storageGb","التخزين بالجيجابايت"),("ramGb","الذاكرة بالجيجابايت"),("proposedWarranty","الضمان")})
+                    if(liveDraftContent[key]?.ToString()?.Trim() is { Length: >0 } value) parts.Add($"{caption} {value}");
+                var suggestion=string.Join("، ",parts)+"." ;
+                if(ShowProductNotice("اقتراح وصف","راجع المعلومات قبل استبدال الوصف",suggestion,"i-spark","info",
+                    "هذا الوصف مستمد من الحقول الحالية. تأكد من السعة والذاكرة قبل الاعتماد.","استخدام الوصف") && liveGuard?.IsActive==true)
+                {
+                    liveDraftContent["description"]=suggestion;
+                    livePendingMerchantWrite=null;
+                    SyncM37FieldsFromLiveDraft();
+                    Navigate("M37",false);
+                }
                 return true;
             }
         }
@@ -366,8 +410,8 @@ public sealed partial class InterfaceWindow
             ShowLiveMessage("تغيير الفرع","تحقق من نتيجة حفظ المسودة قبل تغيير الفرع.");
             return false;
         }
-        if(trade.Serials.Count==0
-            && trade.PurchaseName+trade.PurchaseRef+trade.Product+trade.Quantity+trade.Cost+trade.Issue=="")return true;
+        if(trade.Serials.Count==0 && !trade.CountInputs.Values.Any(v=>v is not ("0" or ""))
+            && trade.PurchaseName+trade.PurchaseRef+trade.Product+trade.Quantity+trade.Cost+trade.Issue+trade.ReturnSerial+trade.ShiftNote=="")return true;
         return ShowReferencePrompt(this,"تغيير الفرع","سيؤدي تغيير الفرع إلى مسح مسودات الجلسة غير المحفوظة. هل تريد المتابعة؟","تغيير الفرع");
     }
 
@@ -380,7 +424,7 @@ public sealed partial class InterfaceWindow
         liveEditingDraft=null;liveDraftContent=new();liveDraftImages.Clear();merchantImage=null;
         liveMerchantConflictMessage=null;livePendingMerchantWrite=null;
         liveSavedMerchantPayloadJson=null;liveMerchantPriceError=null;
-        merchantOps=null;inventory=null;stockBatch=stockNotice="";
+        merchantOps=null;saleAvailability=null;inventory=null;stockBatch=stockNotice="";
         trade=new();
     }
 
@@ -430,7 +474,7 @@ public sealed partial class InterfaceWindow
     {
         if (liveSelectedBranch == null)
         {
-            ShowLiveMessage("الفرع", "اختر فرعًا مخولًا من الشاشة M16 أولًا.");
+            ShowLiveMessage("الفرع", "اختر فرعًا من لوحة التاجر أولًا. إن لم تجد فرعك اطلب من المسؤول تفويض حسابك عليه.");
             return;
         }
         liveEditingDraft = null;
@@ -484,7 +528,7 @@ public sealed partial class InterfaceWindow
                 var bytes = await liveApi.GetImageAsync(stamp.Session.Token, "merchant", assetId);
                 if (!liveGuard.IsCurrent(stamp) || source!=current || fresh.BranchId!=liveSelectedBranch?.Id || liveEditingDraft?.Id!=fresh.Id) return;
                 liveDraftImages[assetId] = ImageUtil.FromBytes(bytes);
-                merchantImage ??= LoadFrozenBitmapImage(bytes);
+                merchantImage ??= liveDraftImages[assetId];
             }
             liveSavedMerchantPayloadJson = CanonicalDraftPayload(liveDraftContent);
             SyncM37FieldsFromLiveDraft();
@@ -493,7 +537,7 @@ public sealed partial class InterfaceWindow
         catch (Exception ex)
         {
             if (liveGuard.HandleDenied(ex, stamp)) return;
-            ShowLiveMessage("تعذر فتح المسودة", ex.Message);
+            ShowLiveMessage("تعذر فتح المسودة", Maqtoop.Desktop.Core.OperatorMessage.For(ex));
         }
     }
 
@@ -532,20 +576,6 @@ public sealed partial class InterfaceWindow
         return sorted.ToJsonString();
     }
 
-    void RemoveLiveDraftImage(string assetId)
-    {
-        var ids = (liveDraftContent["mediaAssetIds"] as JsonArray ?? new JsonArray())
-            .Select(x => x?.ToString() ?? "")
-            .Where(x => x.Length > 0 && x != assetId)
-            .Select(x => (JsonNode?)JsonValue.Create(x))
-            .ToArray();
-        liveDraftContent["mediaAssetIds"] = new JsonArray(ids);
-        liveDraftImages.Remove(assetId);
-        merchantImage = liveDraftImages.Values.FirstOrDefault();
-        livePendingMerchantWrite = null;
-        Navigate("M37", false);
-    }
-
     void ReadM37FieldsIntoLiveDraft()
     {
         if (current != "M37") return;
@@ -577,13 +607,18 @@ public sealed partial class InterfaceWindow
         if (liveGuard == null || liveApi == null || liveSelectedBranch == null) return;
         if (!await liveGuard.RevalidateAsync() && !liveGuard.IsActive) return;
         var picker = new OpenFileDialog { Title = "اختيار صورة المنتج الخاصة", Filter = "صور PNG وJPEG|*.png;*.jpg;*.jpeg" };
-        if (picker.ShowDialog(this) != true) return;
-        await UploadLiveProductImageAsync(picker.FileName);
+        var path = picker.ShowDialog(this)==true ? picker.FileName : null;
+        if (!string.IsNullOrWhiteSpace(path)) await UploadLiveProductImageAsync(path);
     }
 
     async Task UploadLiveProductImageAsync(string path)
     {
         if (liveGuard == null || liveApi == null || liveSelectedBranch == null) return;
+        ReadM37FieldsIntoLiveDraft();
+        var targetBranch = liveSelectedBranch.Id;
+        var targetDraft = liveDraftContent;
+        if (targetDraft["mediaAssetIds"] is JsonArray {Count: >=10})
+        { ShowProductNotice("الحد الأقصى للصور", "صورة المنتج", "يمكن ربط عشر صور فقط. احذف صورة قبل إضافة أخرى.", "i-alert", "warning"); return; }
         var stamp = liveGuard.Capture();
         if (stamp == null || !await liveGuard.RevalidateAsync())
         { ShowProductNotice("انتهت الصلاحية", "صلاحية الجلسة", "تعذر التحقق من الجلسة.", "i-lock", "error"); return; }
@@ -600,24 +635,32 @@ public sealed partial class InterfaceWindow
             if (ct == "")
             { ShowProductNotice("صيغة غير مدعومة", "نوع الملف أو حجمه", "اختر صورة PNG أو JPEG بحجم 5 MiB أو أقل.", "i-alert", "warning"); return; }
             if (!liveGuard.IsCurrent(stamp)) return;
-            var intent = new UploadIntent(bytes, ct, liveSelectedBranch.Id);
+            BitmapSource preview;
+            try { preview = ImageUtil.FromBytes(bytes); }
+            catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException or System.IO.FileFormatException)
+            {
+                ShowProductNotice("صيغة غير مدعومة", "صورة المنتج", "تعذرت قراءة الصورة. اختر ملف PNG أو JPEG صالحًا بأبعاد أصغر.", "i-alert", "warning");
+                return;
+            }
+            var intent = new UploadIntent(bytes, ct, targetBranch);
             var assetId = await liveApi.UploadImageAsync(stamp.Session.Token, intent);
             if (!liveGuard.IsCurrent(stamp)) return;
+            if (targetBranch!=liveSelectedBranch?.Id || !ReferenceEquals(targetDraft,liveDraftContent) || current!="M37") return;
             var ids = liveDraftContent["mediaAssetIds"] as JsonArray ?? new JsonArray();
             if (ids.Count >= 10)
             { ShowProductNotice("الحد الأقصى للصور", "صورة المنتج", "يُسمح بحد أقصى 10 صور لكل مسودة.", "i-alert", "warning"); return; }
             ids.Add(assetId);
             liveDraftContent["mediaAssetIds"] = ids;
-            liveDraftImages[assetId] = ImageUtil.FromBytes(bytes);
-            merchantImage ??= LoadFrozenBitmapImage(bytes);
+            liveDraftImages[assetId] = preview;
+            merchantImage = liveDraftImages[assetId];
             livePendingMerchantWrite = null;
             Navigate("M37", false);
-            ShowProductNotice("تم رفع الصورة", "صورة المنتج", "تم رفع الصورة الخاصة إلى الخادم. احفظ المسودة لربطها بها.", "i-check", "success");
+            ShowProductNotice("تم رفع الصورة", "صورة المنتج", "تعرض المعاينة آخر صورة أضفتها. تبقى الصورة الأولى هي الرئيسية. احفظ المسودة لتثبيت التغييرات.", "i-check", "success");
         }
         catch (Exception ex)
         {
             if (liveGuard.IsCurrent(stamp) && !liveGuard.HandleDenied(ex, stamp))
-                ShowProductNotice("تعذر رفع الصورة", "صورة المنتج", ex.Message, "i-alert", "error");
+                ShowProductNotice("تعذر رفع الصورة", "صورة المنتج", "تحقق من إمكانية فتح الملف ومن الاتصال، ثم أعد المحاولة. لم تُضف الصورة.", "i-alert", "error");
         }
     }
 
@@ -635,13 +678,14 @@ public sealed partial class InterfaceWindow
         panel.Children.Add(new TextBlock { Text = "وصف المنتج", FontWeight = FontWeights.Bold });
         panel.Children.Add(description);
 
-        var galleryHeader = new TextBlock { Text = $"الصور الخاصة المرفقة ({liveDraftImages.Count}/10):", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 6) };
+        var pendingIds=(liveDraftContent["mediaAssetIds"] as JsonArray)?.Select(x=>x?.ToString()??"").Where(x=>x.Length>0).ToList() ?? [];
+        var galleryHeader = new TextBlock { Text = $"الصور الخاصة المرفقة ({pendingIds.Count}/10):", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 6) };
         var galleryWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
         void RebuildGallery()
         {
-            galleryHeader.Text = $"الصور الخاصة المرفقة ({liveDraftImages.Count}/10):";
+            galleryHeader.Text = $"الصور الخاصة المرفقة ({pendingIds.Count}/10):";
             galleryWrap.Children.Clear();
-            var ids = (liveDraftContent["mediaAssetIds"] as JsonArray)?.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0).ToArray() ?? [];
+            var ids = pendingIds.ToArray();
             if (ids.Length == 0)
             {
                 galleryWrap.Children.Add(new TextBlock { Text = "لا توجد صور مرفقة حاليًا.", Foreground = ColorBrush("#58677D") });
@@ -652,11 +696,15 @@ public sealed partial class InterfaceWindow
                 if (!liveDraftImages.TryGetValue(assetId, out var bmp)) continue;
                 var card = new StackPanel { Width = 128, Margin = new Thickness(0, 0, 8, 8) };
                 card.Children.Add(new Image { Source = bmp, Width = 120, Height = 90, Stretch = Stretch.Uniform });
+                var main=ProductAction(ids[0]==assetId?"الرئيسية":"تعيين رئيسية",false);
+                main.IsEnabled=ids[0]!=assetId;
+                main.Click+=(_,_)=>{pendingIds.Remove(assetId);pendingIds.Insert(0,assetId);RebuildGallery();};
+                card.Children.Add(main);
                 var delBtn = ProductAction("حذف الصورة", false);
                 delBtn.Margin = new Thickness(0, 4, 0, 0);
                 delBtn.Click += (_, _) =>
                 {
-                    RemoveLiveDraftImage(assetId);
+                    pendingIds.Remove(assetId);
                     RebuildGallery();
                 };
                 card.Children.Add(delBtn);
@@ -671,8 +719,8 @@ public sealed partial class InterfaceWindow
         panel.Children.Add(galleryHeader);
         panel.Children.Add(galleryWrap);
 
-        var apply = ProductAction("اعتماد الوصف في المسودة", true);
-        var upload = ProductAction("اعتماد الوصف وإرفاق صورة", false);
+        var apply = ProductAction("اعتماد الصور والوصف", true);
+        var upload = ProductAction("اعتماد وإضافة صورة", false);
         var actionsRow = new WrapPanel();
         actionsRow.Children.Add(apply);
         upload.Margin = new Thickness(8, 0, 0, 0);
@@ -687,6 +735,9 @@ public sealed partial class InterfaceWindow
         void Apply()
         {
             if (liveGuard?.IsActive != true) return;
+            foreach(var id in liveDraftImages.Keys.Except(pendingIds).ToArray()) liveDraftImages.Remove(id);
+            liveDraftContent["mediaAssetIds"]=new JsonArray(pendingIds.Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray());
+            merchantImage=pendingIds.Count>0 ? liveDraftImages.GetValueOrDefault(pendingIds[0]) : null;
             liveDraftContent["description"] = description.Text.Trim();
             livePendingMerchantWrite = null;
             SyncM37FieldsFromLiveDraft();
@@ -987,13 +1038,13 @@ public sealed partial class InterfaceWindow
             await RefreshMerchantLiveAsync();
             if (!liveGuard.IsCurrent(stamp)) return;
             ShowProductNotice("تم الحفظ", "تم حفظ التعديلات بنجاح",
-                $"تم حفظ المسودة «{saved.Title}» (الإصدار v{saved.Version} / المراجعة r{saved.Revision}).", "i-check", "success");
+                $"حُفظت مسودة «{saved.Title}». راجع البيانات ثم اختر إرسال للمراجعة.", "i-check", "success");
         }
         catch (ApiException ex) when (ex.Status == 409)
         {
             if (!liveGuard.IsCurrent(stamp)) return;
             livePendingMerchantWrite = null;
-            liveMerchantConflictMessage = ex.Message;
+            liveMerchantConflictMessage = Maqtoop.Desktop.Core.OperatorMessage.For(ex);
             var reload = ShowProductNotice("تعارض النسخة", "تنبيه · اختلاف نسخة التزامن",
                 "تغيّرت نسخة المسودة على جهاز آخر. هل تريد إعادة تحميل أحدث نسخة؟", "i-alert", "warning", acceptLabel: "إعادة التحميل");
             if (reload && liveGuard.IsCurrent(stamp) && liveEditingDraft != null)
@@ -1003,8 +1054,8 @@ public sealed partial class InterfaceWindow
         {
             if (!liveGuard.IsCurrent(stamp)) return;
             if (liveGuard.HandleDenied(ex, stamp)) return;
-            ShowProductNotice("تعذر الحفظ", "حفظ المسودة", ex.Message, "i-alert", "error",
-                livePendingMerchantWrite != null ? "تم الاحتفاظ بمفتاح المحاولة لإعادة الإرسال بأمان." : null);
+            ShowProductNotice("تعذر الحفظ", "حفظ المسودة", Maqtoop.Desktop.Core.OperatorMessage.For(ex), "i-alert", "error",
+                livePendingMerchantWrite != null ? "بقيت مدخلاتك في هذه النافذة. راجع المسودة قبل إعادة المحاولة." : null);
         }
     }
 
@@ -1044,7 +1095,7 @@ public sealed partial class InterfaceWindow
         {
             if (!liveGuard.IsCurrent(stamp)) return;
             if (liveGuard.HandleDenied(ex, stamp)) return;
-            ShowProductNotice("تعذر الإرسال", "إرسال المسودة للمراجعة الداخلية", ex.Message, "i-alert", "error");
+            ShowProductNotice("تعذر الإرسال", "إرسال المسودة للمراجعة الداخلية", Maqtoop.Desktop.Core.OperatorMessage.For(ex), "i-alert", "error");
         }
     }
 
@@ -1079,7 +1130,7 @@ public sealed partial class InterfaceWindow
         {
             if (!liveGuard.IsCurrent(stamp)) return;
             if (liveGuard.HandleDenied(ex, stamp)) return;
-            ShowProductNotice("تعذر السحب", "سحب المسودة من المراجعة", ex.Message, "i-alert", "error");
+            ShowProductNotice("تعذر السحب", "سحب المسودة من المراجعة", Maqtoop.Desktop.Core.OperatorMessage.For(ex), "i-alert", "error");
         }
     }
 
@@ -1103,7 +1154,7 @@ public sealed partial class InterfaceWindow
         catch (Exception ex)
         {
             if (liveGuard.IsCurrent(stamp) && !liveGuard.HandleDenied(ex, stamp))
-                ShowLiveMessage("تعذر فتح نقطة البيع", ex.Message);
+                ShowLiveMessage("تعذر فتح نقطة البيع", Maqtoop.Desktop.Core.OperatorMessage.For(ex));
             return;
         }
         if (!liveGuard.IsCurrent(stamp)) return;
@@ -1190,11 +1241,11 @@ public sealed partial class InterfaceWindow
                 if (!liveGuard.IsCurrent(stamp) || liveGuard.HandleDenied(ex, stamp)) return;
                 status.Text = ex is ApiException api ? api.Code switch
                 {
-                    "RETRY_PENDING" => "توجد عملية معلقة. افتح تفاصيل المزامنة في M59.",
+                    "RETRY_PENDING" => "توجد عملية معلقة. افتح تفاصيل المزامنة للتحقق من النتيجة.",
                     "BUSY" => "انتظر انتهاء العملية السابقة.",
                     "STOCK_CHANGED" or "OUT_OF_STOCK" => "تغير الرصيد المتاح. حدّث نقطة البيع وأعد المحاولة.",
                     _ => api.Message
-                } : "نتيجة البيع غير مؤكدة. اضغط تأكيد مجددًا أو راجع M59.";
+                } : "نتيجة البيع غير مؤكدة. اضغط تأكيد مجددًا أو افتح تفاصيل المزامنة.";
                 if (ex is ApiException { Status: >= 400 and < 500 })
                 {
                     intent = null;
@@ -1295,7 +1346,7 @@ public sealed partial class InterfaceWindow
                     intent=null;
                     source.IsEnabled=true;first.IsReadOnly=lot!=null;product.IsReadOnly=quantity.IsReadOnly=reference.IsReadOnly=price.IsReadOnly=false;
                     error.Text=((ApiException)ex).Code switch {
-                        "RETRY_PENDING"=>"توجد عملية معلقة. افتح تفاصيل المزامنة في M59.",
+                        "RETRY_PENDING"=>"توجد عملية معلقة. افتح تفاصيل المزامنة للتحقق من النتيجة.",
                         "BUSY"=>"انتظر انتهاء العملية السابقة.",
                         "SERIAL_EXISTS"=>"يوجد رقم تسلسلي مسجل مسبقًا.",
                         "DUPLICATE_INVOICE"=>"رقم الفاتورة مستخدم لدى هذا المورد.",

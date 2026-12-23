@@ -19,6 +19,18 @@ internal static class CompletionTests
 {
     internal static async Task Run()
     {
+        await Test("operator-errors-hide-internal-details", "state", () =>
+        {
+            const string privateText = @"C:\private\connection POSTGRES apiKey";
+            foreach(var error in new Exception[]{new System.IO.IOException(privateText),new InvalidOperationException(privateText),
+                new ApiException(409,"UNRECOGNIZED",privateText),new ApiException(403,"HIDDEN",privateText)})
+            {
+                var message=OperatorMessage.For(error);
+                Check(!message.Contains("private") && !message.Contains("POSTGRES") && !message.Contains("apiKey") && message.Length>10);
+            }
+            Check(OperatorMessage.For(new ApiException(409,"STOCK_CHANGED",privateText)).Contains("المخزون"));
+            return Task.CompletedTask;
+        });
         await Test("localhost-error-code-parser", "state", () =>
         {
             Check(LocalHostCoordinator.ParseProcessErrorCode("starting\n{\"code\":\"MIGRATION_FAILED\"}\n") == "MIGRATION_FAILED");

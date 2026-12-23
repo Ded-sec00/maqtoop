@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Maqtoop.LocalHost</AssemblyName>
     <RootNamespace>Maqtoop.LocalHost</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.3.3</Version>
     <ApplicationIcon>../../../packages/maqtoop_ui/assets/media/brand.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

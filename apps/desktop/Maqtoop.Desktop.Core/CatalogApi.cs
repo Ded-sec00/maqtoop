@@ -127,7 +127,11 @@ public sealed class CatalogApi : ICatalogApi
     public async Task<Identity> MeAsync(string token) => Parse(await Json("GET",["v1","auth","me"],token), d => new Identity(Str(d,"accountId"),Str(d,"loginName"),Str(d,"role")));
     public async Task LogoutAsync(string token) => _ = await Json("POST",["v1","auth","logout"],token,body:new());
     public async Task<Page<OptionItem>> GetMerchantBranchesAsync(string token,string q="",string? cursor=null) => Parse(await Json("GET",Route("merchant","branches"),token,Options(q,cursor)),d=>PageFrom(d,x=>new OptionItem(Str(x,"branchId"),Str(x,"displayName"))));
-    public async Task<Page<OptionItem>> GetMerchantsAsync(string token,string q="",string? cursor=null) => Parse(await Json("GET",Route("admin","merchants"),token,Options(q,cursor)),d=>PageFrom(d,x=>new OptionItem(Str(x,"merchantId"),Str(x,"merchantName"))));
+    public async Task<Page<OptionItem>> GetMerchantsAsync(string token,string q="",string? cursor=null) => Parse(await Json("GET",Route("admin","merchants"),token,Options(q,cursor)),d=>PageFrom(d,x=>new OptionItem(Str(x,"merchantId"),Str(x,"merchantName"))
+        {
+            Phone=x["phone"]?.GetValue<string>(), City=x["city"]?.GetValue<string>(),
+            AgreementStatus=x["agreementStatus"]?.GetValue<string>()
+        }));
     public async Task<Page<OptionItem>> GetAdminBranchesAsync(string token,string merchantId,string q="",string? cursor=null) => Parse(await Json("GET",Route("admin","merchants",merchantId,"branches"),token,Options(q,cursor)),d=>PageFrom(d,x=>new OptionItem(Str(x,"branchId"),Str(x,"displayName"))));
     private static Dictionary<string,string?> Options(string q,string? cursor) => new(){["limit"]="20",["q"]=q.Length>0?q:null,["cursor"]=cursor};
     public async Task<Page<Draft>> ListDraftsAsync(string token,string role,DraftFilter filter,string? cursor=null)

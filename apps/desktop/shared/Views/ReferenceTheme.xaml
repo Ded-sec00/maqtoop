@@ -2,13 +2,17 @@
   <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="ReferenceIcons.xaml"/></ResourceDictionary.MergedDictionaries>
   <Style TargetType="TextBox">
     <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#171a20"/>
-    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="BorderBrush" Value="#A8B1C0"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
       <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
         <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                       VerticalScrollBarVisibility="{TemplateBinding VerticalScrollBarVisibility}"/>
       </Border>
       <ControlTemplate.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+          <Setter TargetName="Bd" Property="BorderBrush" Value="#C90028"/>
+        </Trigger>
         <Trigger Property="IsEnabled" Value="False">
           <Setter TargetName="Bd" Property="Background" Value="#f4f5f7"/>
           <Setter Property="Foreground" Value="#626774"/>

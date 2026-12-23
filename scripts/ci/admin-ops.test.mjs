@@ -97,7 +97,7 @@ async function login(baseUrl, loginName, password) {
   return res.data.accessToken;
 }
 
-test('027 migration upgrade from 026 + full /v1/admin/ops/*, merchant desktop fixes, warranty retry & approval flows', { timeout: 120000 }, async () => {
+test('029 migration upgrade from 026 + full /v1/admin/ops/*, merchant desktop fixes, warranty retry & approval flows', { timeout: 120000 }, async () => {
   const pgPort = await getFreePort();
   const clusterDir = await mkdtemp(path.join(os.tmpdir(), 'maqtoop-ops-test-'));
   const pgPass = randomBytes(24).toString('hex');
@@ -131,7 +131,7 @@ test('027 migration upgrade from 026 + full /v1/admin/ops/*, merchant desktop fi
     let api;
     let apiUrl;
     try {
-      // 1. Simulate upgrading an existing 026 database -> 027.
+      // 1. Simulate upgrading an existing 026 database -> 028.
       const stage026 = path.join(clusterDir, 'stage-026');
       await mkdir(path.join(stage026, 'db/migrations'), { recursive: true });
       const fullManifest = JSON.parse(await readFile(path.join(repoRoot, 'db/migrations/manifest.json'), 'utf8'));
@@ -157,9 +157,9 @@ test('027 migration upgrade from 026 + full /v1/admin/ops/*, merchant desktop fi
       await owner.query(`insert into admin_ops.permission(actor, screen) select $1, unnest($2::text[])`,
         [admin1AccountId, ['A10', 'A23', 'A24', 'A54', 'A55', 'A61', 'A69', 'A70', 'A75', 'A78', 'A79']]);
 
-      const res027 = await runMigrations(owner, { root: repoRoot });
-      assert.equal(res027.total, 27);
-      assert.deepEqual(res027.applied.map(m => m.version), ['027']);
+      const upgraded = await runMigrations(owner, { root: repoRoot });
+      assert.equal(upgraded.total, 29);
+      assert.deepEqual(upgraded.applied.map(m => m.version), ['027','028','029']);
       await provisionRoles(owner, dbName, roles, { localDemo: true });
 
       // Idempotency + tamper rejection checks
@@ -180,11 +180,23 @@ test('027 migration upgrade from 026 + full /v1/admin/ops/*, merchant desktop fi
       const admin1Token = await login(apiUrl, admin1Login, admin1Pass);
 
       // Provision merchant, branch, accounts (merchant, admin2, customer, courier)
-      const mCreate = await jsonReq(apiUrl, '/v1/admin/merchants', {
-        method: 'POST', token: admin1Token, body: { name: 'متجر مقطوب للاختبار' },
+      const createKey = randomUUID();
+      const merchantContact = { name:'متجر مقطوب للاختبار',phone:'+967777123456',city:'تعز',agreementStatus:'pending' };
+      const createContact=(body,key=randomUUID())=>jsonReq(apiUrl,'/v1/admin/merchants',{
+        method:'POST', token:admin1Token, body, key
       });
+      for (const invalid of [{phone:'123'}, {phone:'bad'}, {city:'   '}, {agreementStatus:'approved'}, {phone:null}]) {
+        assert.equal((await createContact({...merchantContact,...invalid})).status,400);
+      }
+      const mCreate = await createContact(merchantContact,createKey);
       assert.equal(mCreate.status, 201, JSON.stringify(mCreate));
       const merchantId = mCreate.data.merchantId;
+      assert.equal((await createContact(merchantContact,createKey)).data.merchantId,merchantId);
+      assert.equal((await createContact({...merchantContact,city:'عدن'},createKey)).status,409);
+      const merchants = await jsonReq(apiUrl,'/v1/admin/catalog/merchants',{token:admin1Token});
+      const contacts=merchants.data.items.filter(item=>item.merchantName===merchantContact.name);
+      assert.equal(contacts.length,1);
+      for(const field of ['phone','city','agreementStatus'])assert.equal(contacts[0][field],merchantContact[field]);
 
       const bCreate = await jsonReq(apiUrl, `/v1/admin/merchants/${merchantId}/branches`, {
         method: 'POST', token: admin1Token, body: { name: 'فرع صنعاء الرئيسي', isRestaurant: false },
@@ -263,6 +275,9 @@ test('027 migration upgrade from 026 + full /v1/admin/ops/*, merchant desktop fi
       assert.equal(postingResult.ledgerVerified, true);
 
       // Verify localDesktopDemo allows workspace/notifications while keeping gift-cards blocked!
+      const forbiddenContact=await jsonReq(apiUrl,'/v1/admin/catalog/merchants',{token:merchantToken});
+      assert.equal(forbiddenContact.status,403);
+      assert.ok(!JSON.stringify(forbiddenContact.data).includes(merchantContact.phone));
       const blockedGift = await jsonReq(apiUrl, '/v1/gift-cards', { method: 'POST', token: merchantToken, body: { amount: 100 } });
       assert.equal(blockedGift.status, 403);
       assert.equal(blockedGift.data.code, 'DEMO_OPERATION_DISABLED');

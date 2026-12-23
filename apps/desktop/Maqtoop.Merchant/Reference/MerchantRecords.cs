@@ -36,7 +36,12 @@ public sealed partial class InterfaceWindow
                     DateTime.Parse(Field("end"),CultureInfo.InvariantCulture),Field("channel"),Field("sponsor")));break;
             }
         }
-        if(trade.ShiftId!=OpenShift?["id"]?.ToString())trade.Counted.Clear();
+        if(trade.ShiftId!=OpenShift?["id"]?.ToString())
+        {
+            trade.Counted.Clear();
+            trade.CountInputs.Clear();
+            trade.ShiftNote="";
+        }
         trade.ShiftId=OpenShift?["id"]?.ToString();
     }
 
@@ -45,7 +50,15 @@ public sealed partial class InterfaceWindow
         if(merchantOps==null){ShowLiveMessage("تعذّر الحفظ","حدّث بيانات الفرع أولًا.");return;}
         var child=previous==null?null:Window.GetWindow(previous);
         if(child==this)child=null;
-        ConfirmStock(data,label,summary,operations:true,owner:child,onSuccess:()=>{if(child is {IsVisible:true})child.Close();});
+        ConfirmStock(data,label,summary,operations:true,owner:child,onSuccess:()=>{
+            if(Cell(data,"action")=="exchange" && Cell(data,"invoice")==trade.InvoiceId)
+            {
+                trade.ReturnReason=trade.ReturnRoute=trade.ReturnCondition=0;
+                trade.ReturnSerial=trade.Issue="";
+                trade.ReturnUnits="1";
+            }
+            if(child is {IsVisible:true})child.Close();
+        });
     }
 
     FrameworkElement FundsPage()

@@ -239,7 +239,7 @@ public sealed partial class InterfaceWindow
             catch (ApiException ex)
             {
                 if (!liveGuard.HandleDenied(ex, stamp) && MerchantWorkspaceCurrent(stamp, "M33", branches, branch) && sequence == loadSequence)
-                    status.Text = ex.Status == 409 ? "تغيّرت الإعدادات. اضغط «إلغاء» لتحميل النسخة الأحدث." : ex.Message;
+                    status.Text = ex.Status == 409 ? "تغيّرت الإعدادات. اضغط «إلغاء» لتحميل النسخة الأحدث." : Maqtoop.Desktop.Core.OperatorMessage.For(ex);
             }
             finally { if (MerchantWorkspaceCurrent(stamp, "M33", branches, branch) && sequence == loadSequence) save.IsEnabled = true; }
         };
@@ -266,7 +266,7 @@ public sealed partial class InterfaceWindow
             catch (ApiException ex)
             {
                 if (!liveGuard.HandleDenied(ex, stamp) && MerchantWorkspaceCurrent(stamp, "M33", branches, branch))
-                    ShowLiveMessage("تعذر إرفاق الملف", ex.Status == 409 ? "بلغ أرشيف الفرع الحد المسموح." : ex.Message);
+                    ShowLiveMessage("تعذر إرفاق الملف", ex.Status == 409 ? "بلغ أرشيف الفرع الحد المسموح." : Maqtoop.Desktop.Core.OperatorMessage.For(ex));
             }
             catch (IOException) { if (MerchantWorkspaceCurrent(stamp, "M33", branches, branch)) ShowLiveMessage("تعذر إرفاق الملف", "تعذّرت قراءة الملف المحدد."); }
             finally { if (MerchantWorkspaceCurrent(stamp, "M33", branches, branch)) attach.IsEnabled = true; }
@@ -341,7 +341,7 @@ public sealed partial class InterfaceWindow
         catch (ApiException ex)
         {
             if (!liveGuard.HandleDenied(ex, stamp) && MerchantWorkspaceCurrent(stamp, "M33", branches, branch))
-                ShowLiveMessage("تعذر تنزيل الوثيقة", ex.Message);
+                ShowLiveMessage("تعذر تنزيل الوثيقة", Maqtoop.Desktop.Core.OperatorMessage.For(ex));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
         { if (MerchantWorkspaceCurrent(stamp, "M33", branches, branch)) ShowLiveMessage("تعذر تنزيل الوثيقة", "تعذّر حفظ الوثيقة في المسار المحدد."); }

@@ -42,14 +42,18 @@ public sealed partial class InterfaceWindow
         var rows = TradeStack(TradeRow(true,"الفئة (ر.ي)","عدد الأوراق","القيمة"));
         var actual = TradeText("",18,true);
         var difference = TradeText("",14,true);
-        var note = TradeInput("تفسير الفرق");
+        var status=TradeText("");
+        var note = TradeInput("تفسير الفرق",trade.ShiftNote);
+        note.TextChanged+=(_,_)=>{trade.ShiftNote=note.Text;status.Text="";};
         var valid = false;
         void Calculate()
         {
+            status.Text="";
             decimal sum = 0;
             valid = true;
             foreach(var (value,pair) in fields)
             {
+                trade.CountInputs[value]=pair.Input.Text;
                 if (!int.TryParse(NormalizeDecimalInput(pair.Input.Text),out var count) || count is <0 or >999999999)
                 { valid=false; pair.Total.Text="عدد غير صالح"; continue; }
                 trade.Counted[value]=count;
@@ -60,11 +64,11 @@ public sealed partial class InterfaceWindow
             var delta=sum-expected;
             difference.Text=!valid ? "المطابقة غير متاحة" :
                 delta==0 ? "مطابق" : (delta<0 ? "عجز   " : "زيادة   ")+Money(Math.Abs(delta));
-            note.IsEnabled=delta!=0;
+            note.IsEnabled=valid && delta!=0;
         }
         foreach(var value in new[]{1000,500,250,200,100,50,20,10})
         {
-            var input=TradeInput("عدد فئة "+value,trade.Counted.GetValueOrDefault(value).ToString());
+            var input=TradeInput("عدد فئة "+value,trade.CountInputs.GetValueOrDefault(value,"0"));
             var total=TradeText("");
             fields[value]=(input,total);
             input.TextChanged+=(_,_)=>Calculate();
@@ -75,7 +79,6 @@ public sealed partial class InterfaceWindow
             rows.Children.Add(line);
         }
         Calculate();
-        var status=TradeText("");
         return TradeColumns(TradeCard("عدّ النقد بالفئات",rows),
             TradeCard("ملخص المطابقة",TradeText("المتوقع من الافتتاح ومبيعات ورديتك"),
                 TradeText(Money(expected),16,true),
@@ -88,7 +91,7 @@ public sealed partial class InterfaceWindow
                     foreach(var pair in fields)counts[pair.Key.ToString()]=trade.Counted[pair.Key];
                     ReviewRecord(new(){["action"]="close",["shift"]=Cell(shift,"id"),["expected"]=Cell(shift,"expected"),
                         ["counts"]=counts,["note"]=note.IsEnabled?note.Text.Trim():""},"إغلاق الوردية",
-                        $"المتوقع {Money(expected)} · المعدود {actual.Text} · {difference.Text}  {note.Text}");
+                        $"المتوقع {Money(expected)} · المعدود {actual.Text} · {difference.Text}  {(note.IsEnabled?note.Text:"")}");
                 },true),TradeRefresh()));
     }
 }

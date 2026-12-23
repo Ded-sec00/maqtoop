@@ -15,7 +15,8 @@ public sealed partial class InterfaceWindow
     const string Good="#047653";
     static string ValueOf(JsonObject o,string key)=>o[key]?.ToString() is {Length:>0} value?value:"—";
     static string OrderStatus(JsonObject o)=>o["delivered"]?.GetValue<bool>()==true?"مكتملة":
-        o["pickedUp"]?.GetValue<bool>()==true?"مع المندوب":"قيد التجهيز";
+        o["pickedUp"]?.GetValue<bool>()==true?"مع المندوب":
+        o["merchantReady"]?.GetValue<bool>()==true?"جاهز للاستلام":"قيد التجهيز";
     string Sku(AdminOfferItem o)=>liveSkus.FirstOrDefault(s=>s.SkuId==o.SkuId)?.Name??o.SkuId;
     static string Person(AdminAccountItem a)=>string.IsNullOrWhiteSpace(a.DisplayName)?a.LoginName:a.DisplayName;
     static string RoleName(string role)=>role switch{"admin"=>"الإدارة","customer"=>"العملاء","merchant"=>"التجار","courier"=>"التوصيل",_=>role};
@@ -138,7 +139,7 @@ public sealed partial class InterfaceWindow
         DeskTable(body,delivery?"الشحنات والإسناد":"الطلبات","رقم الطلب|الصنف|التاجر|السعر|المندوب|الحالة",
             liveAdminOrders.Select(o=>new[]{ValueOf(o,"orderId"),ValueOf(o,"skuName"),ValueOf(o,"merchantName"),ValueOf(o,"price"),ValueOf(o,"courierLogin"),OrderStatus(o)}),
             i=>{deskOrder=ValueOf(liveAdminOrders[i],"orderId");Navigate(delivery?"A63":"A04");},"فتح",
-            ["الكل","قيد التجهيز","مع المندوب","مكتملة"]);
+            ["الكل","قيد التجهيز","جاهز للاستلام","مع المندوب","مكتملة"]);
     }
     void DeskOverview(Panel body)
     {
@@ -160,7 +161,7 @@ public sealed partial class InterfaceWindow
         var right=new StackPanel();right.Children.Add(Caption("توزيع الطلبات حسب حالة التنفيذ",16,Ink,true));
         if(!deskCommerceFailed)
         {
-            foreach(var status in new[]{"قيد التجهيز","مع المندوب","مكتملة"})
+            foreach(var status in new[]{"قيد التجهيز","جاهز للاستلام","مع المندوب","مكتملة"})
             {
                 var n=liveAdminOrders.Where(o=>OrderStatus(o)==status).Select(o=>ValueOf(o,"orderId")).Distinct().Count();
                 right.Children.Add(Caption(status+"   "+n,13,Muted));
@@ -201,7 +202,11 @@ public sealed partial class InterfaceWindow
                 Act("الكشوف والتقارير المالية",()=>Navigate("A77"),"chart");
                 break;
             case "A03":
-                if(localDemoMode)Act("إجراءات بصلاحية خاصة",()=>HandleLiveAdminAction(default,"إجراءات بصلاحية خاصة"));
+                if(localDemoMode)
+                {
+                    Act("إنشاء طلب تجريبي",ShowLocalDemoOrders);
+                    Act("فواتير البيع الحضوري",()=>_ = RunLiveActionAsync(ShowLocalAdminInvoicesAsync));
+                }
                 DeskOrders(body);break;
             case "A15":DeskOrders(body,true);break;
             case "A04":case "A63":case "A51":case "A52":case "A16":case "A76":
@@ -211,7 +216,7 @@ public sealed partial class InterfaceWindow
                     ("طريقة الدفع",ValueOf(order,"paymentMethod")),("رسوم التوصيل",ValueOf(order,"fee")),("رقم الفرع",ValueOf(order,"branchId")));
                 if(current is "A04" or "A63")
                 {
-                    if(OrderStatus(order)=="قيد التجهيز")Act("إسناد مندوب",()=>AssignDeskCourier(ValueOf(order,"orderId")),"truck");
+                    if(OrderStatus(order) is "قيد التجهيز" or "جاهز للاستلام")Act("إسناد مندوب",()=>AssignDeskCourier(ValueOf(order,"orderId")),"truck");
                     Act("اختيار طلب آخر",()=>Navigate("A03"),"search");
                 }
                 break;
@@ -232,9 +237,10 @@ public sealed partial class InterfaceWindow
             case "A11":case "A12":
                 Act("إضافة تاجر وتفويض فرع",()=>ShowAdminOnboardingDialog(preselectedMerchantId: deskMerchant));
                 var m=liveMerchants.FirstOrDefault(x=>x.Id==deskMerchant);
-                if(current=="A12"&&m!=null)DeskDetail(body,m.Label,("المعرف",m.Id),("العروض",deskStockFailed?"—":liveOffers.Count(o=>o.MerchantId==m.Id).ToString()));
-                DeskTable(body,"التجار","اسم التاجر|المرجع|العروض",liveMerchants.Select(x=>new[]{x.Label,x.Id,deskStockFailed?"—":liveOffers.Count(o=>o.MerchantId==x.Id).ToString()}),
-                    i=>{deskMerchant=liveMerchants[i].Id;Navigate("A12");});break;
+                static string Agreement(OptionItem item)=>item.AgreementStatus switch {"pending"=>"قيد المراجعة","signed"=>"موقعة",_=>"غير محددة"};
+                if(current=="A12"&&m!=null)DeskDetail(body,m.Label,("الهاتف",m.Phone??"غير مسجل"),("المدينة",m.City??"غير مسجلة"),("الاتفاقية",Agreement(m)),("العروض",deskStockFailed?"—":liveOffers.Count(o=>o.MerchantId==m.Id).ToString()));
+                DeskTable(body,"التجار","اسم التاجر|الهاتف|المدينة|الاتفاقية|العروض",liveMerchants.Select(x=>new[]{x.Label,x.Phone??"غير مسجل",x.City??"غير مسجلة",Agreement(x),deskStockFailed?"—":liveOffers.Count(o=>o.MerchantId==x.Id).ToString()}),
+                    i=>{deskMerchant=liveMerchants[i].Id;Navigate("A12");},"ملف التاجر",["الكل","غير محددة","قيد المراجعة","موقعة"]);break;
             case "A14":case "A29":case "A46":case "A60":case "A78":
                 if(deskAccountsFailed)break;
                 var people=liveAccounts.Where(x=>current=="A46" || (current is "A14" or "A60"? x.Role=="customer":x.Role=="admin")).ToList();
