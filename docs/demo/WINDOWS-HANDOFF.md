@@ -38,3 +38,12 @@ node scripts/release/verify-local-demo.mjs 'D:\Suite\Admin\runtime' 'D:\QA\run01
 - [ملاحظات العميل](WINDOWS-CLIENT-FINDINGS.md) و[سجل التنفيذ](WINDOWS-CORRECTION-PROGRESS.md) و[خطة التحقق](WINDOWS-VERIFICATION-PLAN.md).
 - [حالة النماذج](WINDOWS-ADMIN-FUNCTIONS.md). حفظ المسودة لا يثبت الترحيل. أبقِ التنفيذ المالي للطلب الداخلي A05 مقفلاً حتى اعتماد السياسة.
 - 316 حالة منها 297 بمرجع و19 بلا صورة. 9 لقطات خاصة و76 عامة و79 لانقطاع قراءة عام من QA55 و152 تحتاج تشغيل وتصوير. لم تعتمد المطابقة البصرية. راجع التكبير 100–200% والطباعة الفعلية وإعادة تشغيل Windows وحسابًا نظيفًا ثم [مراجعة المالك](WINDOWS-HUMAN-REVIEW.md).
+
+## تنزيل المرفقات عند تعثر صفحة الإصدار
+المسار المعتمد للأجزاء هو [فرع المرفقات](https://github.com/Ded-sec00/maqtoop/tree/assets/windows-033-57). من مجلد خارج نسخة المصدر شغّل
+```powershell
+git clone --single-branch --branch assets/windows-033-57 https://github.com/Ded-sec00/maqtoop.git MaqtoopAssets
+Set-Location MaqtoopAssets
+./Restore.ps1
+```
+عند ظهور Pending انتظر اكتمال الرفع ثم شغّل git pull --ff-only وأعد تشغيل Restore.ps1. لا يكتمل التسليم حتى ظهور COMPLETE.txt والتحقق من بصمات الملفات الستة. لا تدمج فرع المرفقات بالمصدر.
