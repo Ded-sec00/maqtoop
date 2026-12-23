@@ -117,7 +117,8 @@ async function runPhase(mode, expectedCount) {
 let api;
 let ownerDb;
 try {
-  await sharp({ create: { width: 480, height: 360, channels: 3, background: '#e60022' } }).png().toFile(pngPath);
+  await sharp(fileURLToPath(new URL('../../apps/desktop/Maqtoop.Merchant/Assets/Mascot.jpg', import.meta.url))).png().toFile(pngPath);
+  await sharp(fileURLToPath(new URL('../../apps/desktop/Maqtoop.Admin/Assets/Mascot.jpg', import.meta.url))).jpeg().toFile(pngPath + ' صورة ثانية.jpg');
   await pg.initialise();
   await pg.start();
   await pg.createDatabase('maqtoop_handover');

@@ -26,6 +26,8 @@
     { "version": "024", "name": "merchant_operations", "path": "db/migrations/024_merchant_operations.sql" },
     { "version": "025", "name": "admin_drafts", "path": "db/migrations/025_admin_drafts.sql" },
     { "version": "026", "name": "admin_operations", "path": "db/migrations/026_admin_operations.sql" },
-    { "version": "027", "name": "admin_ops_completion", "path": "db/migrations/027_admin_ops_completion.sql" }
+    { "version": "027", "name": "admin_ops_completion", "path": "db/migrations/027_admin_ops_completion.sql" },
+    { "version": "028", "name": "order_readiness", "path": "db/migrations/028_order_readiness.sql" },
+    { "version": "029", "name": "merchant_contact", "path": "db/migrations/029_merchant_contact.sql" }
   ]
 }

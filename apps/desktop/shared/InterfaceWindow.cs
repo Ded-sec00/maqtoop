@@ -41,10 +41,21 @@ public sealed partial class InterfaceWindow : Window
 
     void Navigate(string id,bool remember=true)
     {
-        if (liveMode && !CanLiveNavigate(id)) id = role == "admin" ? "A01" : "M16";
+        if (liveMode && !CanLiveNavigate(id))
+        {
+            // A temporary privacy lock must not replace the current workspace or its pending edits.
+            if(liveGuard is { Current: not null, IsSuspended: true })
+            {
+                UpdateLivePrivacyCover();
+                return;
+            }
+            id = role == "admin" ? "A01" : "M16";
+        }
 #if ADMIN
         if (liveMode && DeskTitles.ContainsKey(id))
         {
+            flushPendingDraft?.Invoke();
+            flushPendingDraft=null;
             if (deskBody != null && DeskTitles.ContainsKey(current)) deskOffsets[current] = deskBody.VerticalOffset;
             if (current != id && DeskGroups.Any(g => g.Pages.Contains(id)) && GroupFor(id).Name != expandedDesk)
                 expandedDesk = null;
@@ -427,7 +438,7 @@ public sealed partial class InterfaceWindow : Window
                 {
                     if(merchantImage!=null)
                     {
-                        var img = new Image {Source=merchantImage,Stretch=Stretch.UniformToFill,IsHitTestVisible=false};
+                        var img = new Image {Source=merchantImage,Stretch=Stretch.Uniform,IsHitTestVisible=false};
                         if (liveMode)
                         {
                             var box = new Grid();
@@ -451,6 +462,16 @@ public sealed partial class InterfaceWindow : Window
                             AutomationProperties.SetName(manageBtn, "إدارة الصور");
                             manageBtn.Click += (_, _) => ShowMerchantPhotosAndDescription();
                             box.Children.Add(manageBtn);
+                            AutomationProperties.SetName(img,"معاينة صورة المنتج");
+                            if (liveDraftImages.Count < 10)
+                            {
+                                var add = new Button { Content="إضافة صورة", FontFamily=arabic, FontSize=11,
+                                    HorizontalAlignment=HorizontalAlignment.Right, VerticalAlignment=VerticalAlignment.Bottom,
+                                    Padding=new Thickness(8,3,8,3), Margin=new Thickness(6), Cursor=Cursors.Hand };
+                                AutomationProperties.SetName(add,"إضافة صورة");
+                                add.Click += (_,_) => _ = RunLiveActionAsync(PickAndUploadLiveImageAsync);
+                                box.Children.Add(add);
+                            }
                             element = box;
                             break;
                         }

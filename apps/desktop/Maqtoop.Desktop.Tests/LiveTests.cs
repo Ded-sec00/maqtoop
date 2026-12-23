@@ -214,14 +214,32 @@ internal static class LiveTests
             {
                 Step="inventory-preview";
                 Click("معاينة");
-                Check(Descendants(window).OfType<TextBlock>().Any(x=>x.Text.StartsWith("أدخل ")));
-                foreach(var (field, value) in new[]{("رمز الصنف","ABC"),("الكمية الدفترية","١٢"),("الكمية الفعلية","10"),("سبب الفرق","قياس"),("المسؤول","اختبار")})
-                    Descendants(window).OfType<TextBox>().First(x=>AutomationProperties.GetName(x)==field).Text=value;
-                Click("معاينة");
-                Check(Descendants(window).OfType<TextBlock>().Any(x=>x.Text=="فرق الجرد: -2"));
+                Check(Descendants(window).OfType<TextBlock>().Any(x=>x.Text=="اختر دفعة من المخزون قبل المعاينة."));
+                Check(!Descendants(window).OfType<TextBox>().Any(x=>AutomationProperties.GetName(x)=="رمز الصنف"));
+                Check(Descendants(window).OfType<Button>().Any(x=>x.IsVisible && AutomationProperties.GetName(x)=="اختيار دفعة من المخزون"));
+                Check(!Descendants(window).OfType<Button>().Any(x=>x.IsEnabled && AutomationProperties.GetName(x)=="تأكيد التنفيذ"));
             }
             if(id is "A08" or "A20" or "A54")await Task.Yield();
         }
+        Step="privacy-lock-preserves-catalog";
+        probe.Navigate("A08");
+        window.UpdateLayout();
+        var search=Descendants(window).OfType<TextBox>().Single(t=>AutomationProperties.GetName(t)=="بحث باسم الصنف أو التاجر");
+        search.Text="اختبار حفظ البحث";
+        var beforeLock=window.WindowState;
+        window.WindowState=WindowState.Minimized;
+        await Task.Yield();
+        probe.Navigate("A03");
+        Check(probe.ScreenId=="A08" && probe.Token!=null && !search.IsVisible);
+        window.WindowState=beforeLock;
+        window.UpdateLayout();
+        var resume=Descendants(window).OfType<Button>().FirstOrDefault(b=>b.IsVisible && b.IsEnabled &&
+            b.Content as string=="إعادة التحقق من الجلسة");
+        resume?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        using(var wait=new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            while(!search.IsVisible)await Task.Delay(50,wait.Token);
+        Check(probe.ScreenId=="A08" && search.Text=="اختبار حفظ البحث");
+        search.Clear();
         Step="desk-read-interruption";
         try
         {

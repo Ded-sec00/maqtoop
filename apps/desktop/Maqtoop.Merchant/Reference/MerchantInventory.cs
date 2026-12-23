@@ -22,6 +22,22 @@ public sealed partial class InterfaceWindow
     static string LotName(JsonObject lot)=>Cell(lot,"product")+"  ·  "+Cell(lot,"invoice")+"  ·  "+Units(lot)+" قطعة";
     static string Difference(int n)=>n==0?"مطابق":n>0?"زيادة "+n:"عجز "+(-n);
 
+    (string Branch,JsonObject[] Rows)? saleAvailability;
+
+    FrameworkElement AvailableSaleProducts()
+    {
+        if(saleAvailability is not {} available || available.Branch!=liveSelectedBranch?.Id)
+            return TradeCard("تعذّر تحميل أصناف نقطة البيع",TradeRefresh("إعادة المحاولة"));
+        var list=TradeStack();
+        // Multiple warranties can point to the same stock. Never sum their available quantities.
+        foreach(var product in available.Rows.GroupBy(row=>(Cell(row,"submissionId"),Cell(row,"available"))))
+            list.Children.Add(TradeRow(false,Cell(product.First(),"title"),"المتاح للبيع: "+product.Key.Item2));
+        if(list.Children.Count==0)list.Children.Add(TradeText("لا توجد أصناف متاحة للبيع حاليًا."));
+        return TradeCard("أصناف نقطة البيع في هذا الفرع",
+            TradeText("هذه الكميات تخص عروض البيع. لا تُجمع مع أرصدة دفعات الشراء.",12),
+            new ScrollViewer { Content=list,MaxHeight=156,VerticalScrollBarVisibility=ScrollBarVisibility.Auto });
+    }
+
     void InventoryPage(StackPanel root,string id)
     {
         if(trade.Loading){root.Children.Add(TradeCard("جارٍ تحديث الأرصدة…"));return;}
@@ -37,11 +53,12 @@ public sealed partial class InterfaceWindow
         var transfers=pending.Where(r=>r["to"]!=null).ToArray();
         var incoming=transfers.Where(r=>Cell(r,"to")==liveSelectedBranch.Id).Sum(r=>(long)Units(r));
         var outgoing=transfers.Where(r=>Cell(r,"from")==liveSelectedBranch.Id).Sum(r=>(long)Units(r));
-        root.Children.Add(Equal(AmountPanel("المتاح في الفرع",lots.Sum(r=>(long)Units(r)).ToString("N0"),true),
+        root.Children.Add(Equal(AmountPanel("المتاح في الدفعات",lots.Sum(r=>(long)Units(r)).ToString("N0"),true),
             AmountPanel("في الطريق إلى الفرع",incoming.ToString()),AmountPanel("صادر قيد النقل",outgoing.ToString()),
             AmountPanel("جرد بانتظار القرار",pending.Count(r=>r["to"]==null).ToString())));
         if(id=="M18")
         {
+            if(localDemoMode)root.Children.Add(AvailableSaleProducts());
             var query=TradeInput("بحث في سجلات الفرع");
             var filter=TradePicker("حالة المخزون","كل الدفعات","متاحة","نافدة");
             var list=TradeStack();
@@ -255,7 +272,7 @@ public sealed partial class InterfaceWindow
                 if(ex is ApiException {Status:>=400 and <500} api)
                 {
                     error.Text=api.Code switch {
-                        "RETRY_PENDING"=>"توجد عملية معلقة. افتح تفاصيل المزامنة في M59.",
+                        "RETRY_PENDING"=>"توجد عملية معلقة. افتح تفاصيل المزامنة للتحقق من النتيجة.",
                         "BUSY"=>"انتظر انتهاء العملية السابقة.",
                         "SHIFT_CHANGED"=>"تغيرت الوردية أو سُجلت مبيعات جديدة. حدّث البيانات قبل الإغلاق.",
                         "CASE_PENDING" or "DUPLICATE_RECORD"=>"السجل موجود بالفعل.",

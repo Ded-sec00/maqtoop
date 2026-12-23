@@ -89,6 +89,7 @@ public sealed partial class InterfaceWindow
     {
         deskOrder=deskMerchant=deskAccount=expandedDesk=null;
         deskMenuOffset=0;
+        flushPendingDraft=null;
         deskRevisions.Clear();draftRetries.Clear();deskSavedSnapshots.Clear();
         deskOffsets.Clear();deskQueries.Clear();deskInputs.Clear();deskFilters.Clear();
         deskRefreshFailed=deskCommerceFailed=deskAccountsFailed=deskStockFailed=false;

@@ -17,8 +17,11 @@ public sealed partial class InterfaceWindow
         public int Period;
         public bool Loading, LoadFailed;
         public string Issue = "", ReturnUnits = "1";
-        public int ReturnReason, ReturnRoute;
+        public int ReturnReason, ReturnRoute, ReturnCondition;
+        public string ReturnSerial="";
         public string? ShiftId;
+        public string ShiftNote = "";
+        public readonly Dictionary<int,string> CountInputs = new();
         public readonly Dictionary<int,int> Counted = new();
         public readonly List<string> Serials = new();
         public string PurchaseName = "", PurchaseRef = "", Product = "", Quantity = "", Cost = "";

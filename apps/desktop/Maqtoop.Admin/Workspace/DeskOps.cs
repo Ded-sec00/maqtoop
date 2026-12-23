@@ -81,25 +81,24 @@ public sealed partial class InterfaceWindow
         {
             return apiEx.Code switch
             {
-                "SELF_LOCKOUT" => "لا يمكن سحب صلاحية إدارة الأدوار (A82) من آخر مسؤول فعّال.",
+                "SELF_LOCKOUT" => "لا يمكن سحب صلاحية إدارة الأدوار من آخر مسؤول فعّال.",
                 "TARGET_NOT_ADMIN" => "تعديل صلاحيات الإدارة متاح لحسابات الإدارة فقط.",
                 "ACCOUNT_INACTIVE" => "لا يمكن منح صلاحية لحساب معطّل.",
-                "FEATURE_LOCKED" => "هذا الإجراء مقفل حاليًا بانتظار اعتماد المتطلبات أو عقود المزودين.",
-                "DUPLICATE_DOCUMENT" => "هذا السجل مسجل بالفعل بنفس المفاتيح.",
+                "FEATURE_LOCKED" => "هذا الإجراء غير متاح حاليًا. راجع مسؤول النظام لمعرفة موعد تفعيله.",
+                "DUPLICATE_DOCUMENT" => "توجد عملية مسجلة بالبيانات نفسها. راجع السجل قبل تكرارها.",
                 "STALE_DOCUMENT" => "تغيّرت بيانات السجل على الخادم. حدّث العرض ثم أعد المحاولة.",
                 "IDEMPOTENCY_KEY_REUSED" => "مفتاح الإرسال مستخدم لبيانات مختلفة. أعد فتح الإجراء.",
                 "INVALID_INPUT" => "راجع الحقول المدخلة وتأكد من صحتها.",
                 _ => apiEx.Status switch
                 {
                     403 => "لا تملك صلاحية الوصول أو التنفيذ لهذه الشاشة.",
-                    404 => "المسار أو السجل غير موجود.",
-                    409 => string.IsNullOrWhiteSpace(apiEx.Message) ? "تعارض في حالة السجل أو الصلاحيات." : apiEx.Message,
+                    404 => "لم نعثر على السجل المطلوب. حدّث القائمة وأعد اختياره.",
                     400 => "راجع المدخلات والمراجع قبل الإرسال.",
-                    _ => apiEx.Message
+                    _ => Maqtoop.Desktop.Core.OperatorMessage.For(apiEx)
                 }
             };
         }
-        return ex.Message;
+        return Maqtoop.Desktop.Core.OperatorMessage.For(ex);
     }
 
     void OpsBanner(Panel body, string title, string message, bool isWarning = true)
@@ -126,6 +125,7 @@ public sealed partial class InterfaceWindow
         {
             ItemsSource = list,
             DisplayMemberPath = nameof(OpsChoice.Label),
+            SelectedValuePath = nameof(OpsChoice.Id),
             FontSize = 13,
             MinHeight = 36,
             Margin = new Thickness(0, 4, 0, 8),
@@ -249,7 +249,7 @@ public sealed partial class InterfaceWindow
     {
         FlushOpsFeedback(body);
         var card = new StackPanel();
-        card.Children.Add(Caption("تفضيلات العرض التشغيلية (مزامنة الخادم)", 17, Ink, true));
+        card.Children.Add(Caption("تفضيلات العرض", 17, Ink, true));
         card.Children.Add(Caption(
             $"الإعداد الحالي: حجم النص {deskFontSize}pt · صفوف الجداول {deskPageSize} · النسخة {deskPrefsRevision}" +
             (string.IsNullOrWhiteSpace(deskPrefsUpdatedAt) ? "" : $" · آخر تحديث {deskPrefsUpdatedAt}"),
@@ -279,7 +279,7 @@ public sealed partial class InterfaceWindow
 
         var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         actions.Children.Add(DeskButton("حفظ وتطبيق التفضيلات", () => _ = SavePreferencesAsync(), true, "check"));
-        actions.Children.Add(DeskButton("استرجاع من الخادم", () => _ = LoadOpsSectionAsync(async s =>
+        actions.Children.Add(DeskButton("استرجاع التفضيلات المحفوظة", () => _ = LoadOpsSectionAsync(async s =>
         {
             var latest = await liveApi!.GetJsonAsync(s.Session.Token, ["v1", "admin", "ops", "preferences"]);
             ApplyPreferencesObject(latest);
@@ -369,7 +369,7 @@ public sealed partial class InterfaceWindow
 
         var card = new StackPanel();
         card.Children.Add(Caption("إدارة صلاحيات الشاشات لحسابات الإدارة", 17, Ink, true));
-        card.Children.Add(Caption($"حسابك الحالي: {currentAccountId ?? liveGuard?.Current?.AccountId ?? "—"} · التغيير يخضع لتدقيق فوري وحماية SELF_LOCKOUT.", 13, Muted));
+        card.Children.Add(Caption($"حسابك الحالي: {accountChoices.FirstOrDefault(c=>c.Id==currentAccountId)?.Label ?? "حساب الإدارة"} · يُسجّل كل تغيير وسببه. لا يمكن إزالة آخر مسؤول للصلاحيات.", 13, Muted));
 
         var accCombo = OpsCombo("حساب الإدارة المستهدف", accountChoices, deskPermissionsAccountId);
         accCombo.SelectionChanged += (_, _) =>
@@ -392,7 +392,7 @@ public sealed partial class InterfaceWindow
         card.Children.Add(Caption("الشاشة المستهدفة", 13, Muted, true));
         card.Children.Add(scrCombo);
 
-        var reasonBox = DeskInput("سبب تعديل الصلاحية (مطلوب)", "تحديث صلاحية من لوحة الإدارة");
+        var reasonBox = DeskInput("سبب تعديل الصلاحية (مطلوب)", "");
         card.Children.Add(Caption("سبب التعديل في سجل التدقيق (مطلوب)", 13, Muted, true));
         card.Children.Add(reasonBox);
 
@@ -416,13 +416,17 @@ public sealed partial class InterfaceWindow
             {
                 var code = sc["screen"]?.ToString() ?? "";
                 var lockNote = sc["executable"]?.GetValue<bool>() == false
-                    ? $"مقفلة ({ValueOf(sc, "blockerCode")})"
+                    ? "التنفيذ غير متاح"
                     : "متاحة";
                 return new[]
                 {
                     code,
                     ValueOf(sc, "title"),
-                    ValueOf(sc, "kind"),
+                    ValueOf(sc, "kind") switch
+                    {
+                        "draft_locked"=>"مسودة فقط","workflow"=>"مسار عمل","ops_write"=>"تعديل",
+                        "posting_026"=>"ترحيل","read" or "ops_read"=>"عرض",_=>"راجع الصلاحيات"
+                    },
                     ValueOf(sc, "batch"),
                     grantedScreens.Contains(code) ? "ممنوحة" : "غير ممنوحة",
                     lockNote
@@ -462,6 +466,7 @@ public sealed partial class InterfaceWindow
                 actionAr) || !liveGuard.IsCurrent(stamp)) return;
             try
             {
+                btns.IsEnabled=false;
                 var bodyObj = new JsonObject
                 {
                     ["accountId"] = accountId,
@@ -472,6 +477,7 @@ public sealed partial class InterfaceWindow
                 var intent = WriteIntent.New("POST", ["v1", "admin", "ops", "permissions"], bodyObj);
                 var result = await liveApi.SendJsonAsync(stamp.Session.Token, intent);
                 if (!liveGuard.IsCurrent(stamp)) return;
+                ResetDeskOpsCaches();
                 deskPermissionsCache = await liveApi.GetJsonAsync(stamp.Session.Token, ["v1", "admin", "ops", "permissions"]);
                 if (!liveGuard.IsCurrent(stamp)) return;
                 pendingDeskOpsSuccess = $"تم {actionAr} صلاحية {screen} للحساب المحدد (إجمالي الصلاحيات: {(result["screens"] as JsonArray)?.Count ?? 0}).";
@@ -482,6 +488,7 @@ public sealed partial class InterfaceWindow
                 if (!liveGuard.IsCurrent(stamp) || HandleOpsAuthFailure(ex, liveGuard, stamp)) return;
                 status.Text = FormatOpsError(ex);
             }
+            finally { btns.IsEnabled=true; }
         }
     }
 
@@ -751,7 +758,7 @@ public sealed partial class InterfaceWindow
 
         if (data["externalMessagingEnabled"]?.GetValue<bool>() == false &&
             data["lockedReason"]?.ToString() is { Length: > 0 } lockReason)
-            OpsBanner(body, "الإرسال الخارجي التلقائي مقفّل", lockReason, isWarning: true);
+            OpsBanner(body, "متابعة داخلية", "تُحفظ المتابعة في التذكرة دون إرسال رسالة للعميل.", isWarning: true);
 
         var items = (data["items"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         var claims = (data["warrantyClaims"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
@@ -984,7 +991,7 @@ public sealed partial class InterfaceWindow
 
         if (data["externalPayoutEnabled"]?.GetValue<bool>() == false &&
             data["lockedReason"]?.ToString() is { Length: > 0 } lockReason)
-            OpsBanner(body, "التحويل المصرفي التلقائي مقفّل", lockReason, isWarning: true);
+            OpsBanner(body, "مراجعة طلب السحب", "لا يرسل قرار المراجعة حوالة مصرفية.", isWarning: true);
 
         var items = (data["items"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
         deskSelectedWithdrawalId ??= items.FirstOrDefault()?["requestId"]?.ToString();
@@ -1100,7 +1107,7 @@ public sealed partial class InterfaceWindow
         }
 
         if (data["lockedReason"]?.ToString() is { Length: > 0 } lockReason)
-            OpsBanner(body, "الاستعادة الحية مقفلة", lockReason, isWarning: true);
+            OpsBanner(body, "اختبار الاستعادة", "تسجيل نتيجة الاختبار لا يستبدل بيانات العمل الحالية.", isWarning: true);
 
         if (data["backupHealth"] is JsonObject bh)
         {
@@ -1268,12 +1275,48 @@ public sealed partial class InterfaceWindow
         }
 
         var lockReason = meta["lockedReason"]?.ToString();
-        var blocker = meta["blockerCode"]?.ToString();
-        var mode = meta["mode"]?.ToString();
         if (!string.IsNullOrWhiteSpace(lockReason))
         {
-            var title = string.IsNullOrWhiteSpace(blocker) ? $"حالة الشاشة ({mode})" : $"حالة التشغيل · {blocker}";
-            OpsBanner(body, title, lockReason, isWarning: meta["executable"]?.GetValue<bool>() == false);
+            var locked=meta["executable"]?.GetValue<bool>()==false;
+            var title=locked ? "التنفيذ غير متاح" : "ملاحظة";
+            var explanation=screenId switch
+            {
+                "A05" => "حفظ بيانات الطلب لا يحجز الصنف ولا يخصم مبلغًا من العميل.",
+                "A07" => "لا يُضاف الطرد إلى رصيد المخزن حتى اعتماد الاستلام.",
+                "A13" => "لا يُصدر حفظ البيانات اتفاقية موقّعة.",
+                "A16" => "يمكنك مراجعة إثبات التسليم. لا يمكن تجاوز رمز التسليم هنا.",
+                "A17" => "لا تتغير رسوم التوصيل أو المناطق المتاحة للطلب.",
+                "A19" => "لا يُعتمد الاستبدال ولا تُحمّل أي جهة تكلفة.",
+                "A25" => "لا يتم تحصيل الأموال أو تحويلها.",
+                "A26" => "لا تُنشر الحملة ولا تُطبّق الخصومات على السلة.",
+                "A27" => "لا تُرسل رسائل للعملاء عند حفظ القالب.",
+                "A30" => "لا يصدر عقد توظيف معتمد.",
+                "A33" => "لا تتغيّر شروط التسليم أو الضمان.",
+                "A35" => "لا تُعتمد الحركة المالية ولا يتغيّر الرصيد.",
+                "A38" => "لا يظهر الترتيب الجديد في المتجر عند حفظه.",
+                "A45" => "لا تُسوّى الفروقات ولا تُرحّل للحسابات.",
+                "A47" => "لا يصدر رمز هدية ولا يتغيّر أي رصيد.",
+                "A49" => "لا ينفّذ المساعد تغييرات على البيانات.",
+                "A51" => "لا تتغيّر حصة التاجر أو الفرع المكلّف بالطلب.",
+                "A52" => "لا يُستبدل الصنف ولا يُلغى جزء من الطلب.",
+                "A56" => "لا تُنشأ شحنة ولا يُرسل طلب للناقل.",
+                "A58" => "راجع تفاصيل الجهاز. اعتماد نتيجة الفحص غير متاح.",
+                "A64" => "راجع سياسة التوصيل لكل فرع. لا يمكن تغيير المسافات هنا.",
+                "A66" => "لا تعاد القطعة للمخزون ولا يُصرف بديل.",
+                "A67" => "لا تُضاف مكافآت إلى أرصدة العملاء.",
+                "A68" => "لا يتم تفعيل القسيمة أو خصم قيمتها.",
+                "A71" => "تظل الفترة المحاسبية مفتوحة حتى اعتماد الإقفال.",
+                "A72" => "لا يُنفذ تحويل العملة ولا تُرحّل فروق الصرف.",
+                "A73" => "لا يُضاف المبلغ إلى محفظة العميل.",
+                "A76" => "يمكنك مراجعة الفاتورة. رد المبلغ غير متاح هنا.",
+                "A80" => "لا تُصرف سلفة ولا تُخصم أقساط من الراتب.",
+                "A81" => "لا تُعتمد الرواتب ولا تُصرف.",
+                "A83" => "يتطلب البيع اتصالًا بمركز مقطوب. لا تتوفر مزامنة مبيعات دون اتصال.",
+                "A84" => "لا يتم تفعيل اتصال بخدمة خارجية.",
+                "A85" => "لا يتغير رصيد بطاقة الهدية.",
+                _ => "راجع الخيارات المتاحة لحسابك في هذه الشاشة."
+            };
+            OpsBanner(body,title,explanation,isWarning:locked);
         }
 
         if (screenId == "A64")

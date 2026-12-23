@@ -29,7 +29,8 @@ public sealed partial class InterfaceWindow
         if(trade.InvoiceId!=id)
         {
             trade.Issue="";trade.ReturnUnits="1";
-            trade.ReturnReason=trade.ReturnRoute=0;
+            trade.ReturnReason=trade.ReturnRoute=trade.ReturnCondition=0;
+            trade.ReturnSerial="";
         }
         trade.InvoiceId=id;
     }

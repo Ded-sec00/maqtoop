@@ -76,7 +76,7 @@ public sealed partial class InterfaceWindow
             var saved=ReadPending(PendingPath(stamp,branch),branch);
             if(saved==null)return TradeCard("حالة الإرسال",TradeText("لا توجد عملية معلقة لهذا الحساب والفرع على هذا الجهاز."));
             var body=JsonNode.Parse(saved.Body)!.AsObject();
-            var status=TradeText("نتيجة الحفظ غير مؤكدة. تُرسل نفس العملية بنفس معرّفها، وقد تُنفذ الآن إذا لم تصل سابقًا.",11,true,Wine);
+            var status=TradeText("لم نتأكد من الحفظ. أعد المحاولة هنا دون إنشاء عملية جديدة. قد تُنفّذ العملية الآن إذا لم تصل سابقًا.",11,true,Wine);
             string action=body["action"]?.ToString()??saved.Segments[2];
             var summary=string.Join(" · ",new[]{"product","invoiceRef","title","quantity","amount","reason","batch","name","invoice"}
                 .Where(k=>body[k]!=null).Select(k=>body[k]!.ToString()));

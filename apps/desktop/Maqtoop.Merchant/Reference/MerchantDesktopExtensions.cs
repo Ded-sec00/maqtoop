@@ -109,7 +109,7 @@ public sealed partial class InterfaceWindow
             Navigate("M21",false);
         }
         catch(Exception error) when(error is IOException or InvalidDataException or System.Xml.XmlException or UnauthorizedAccessException)
-        {DesktopDetails("استيراد المنتجات",error.Message);}
+        {DesktopDetails("استيراد المنتجات",error.Message is "اختر ملف xlsx." or "استخدم عناوين نموذج الاستيراد المرفق." ? error.Message : "تعذّرت قراءة الملف. تأكد من صلاحية الملف وتطابق الأعمدة مع نموذج الاستيراد.");}
     }
     List<string> importedSkus=new();
     string? importedFileName;

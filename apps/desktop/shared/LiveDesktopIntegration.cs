@@ -379,6 +379,7 @@ public sealed partial class InterfaceWindow
         liveAdminCouriers.Clear();
         liveAdminMessages.Clear();
         liveSelectedAdminDraft = null;
+        reviewBranch = null;
         liveAdminImages.Clear();
 #else
         ClearMerchantBranchContext();
@@ -700,7 +701,7 @@ public sealed partial class InterfaceWindow
         var body = new StackPanel { Margin = new Thickness(18), FlowDirection = FlowDirection.RightToLeft };
         body.Children.Add(new TextBlock
         {
-            Text = $"الحالة الحالية للخادم: {(ready ? "متصل وجاهز (PostgreSQL + API)" : "غير متاح أو يتعذر الوصول")}",
+            Text = $"الحالة الحالية للخادم: {(ready ? "متصل وجاهز" : "غير متاح أو يتعذر الوصول")}",
             FontWeight = FontWeights.SemiBold,
             Foreground = ColorBrush(ready ? "#137333" : "#ab142a"),
             Margin = new Thickness(0, 0, 0, 12)
@@ -740,7 +741,7 @@ public sealed partial class InterfaceWindow
                 statusText.Foreground = ColorBrush(ok ? "#137333" : "#ab142a");
                 statusText.Text = ok ? "نجح الاتصال وفحص جاهزية القاعدة (200)." : "تعذر الوصول إلى نقطة الجاهزية /readyz.";
             }
-            catch (Exception ex) { statusText.Foreground = ColorBrush("#ab142a"); statusText.Text = ex.Message; }
+            catch (Exception ex) { statusText.Foreground = ColorBrush("#ab142a"); statusText.Text = Maqtoop.Desktop.Core.OperatorMessage.For(ex); }
         };
         saveBtn.Click += (_, _) =>
         {
@@ -756,7 +757,7 @@ public sealed partial class InterfaceWindow
                 ConfigureLiveApi(u);
                 dialog.Close();
             }
-            catch (Exception ex) { statusText.Text = ex.Message; }
+            catch (Exception ex) { statusText.Text = Maqtoop.Desktop.Core.OperatorMessage.For(ex); }
         };
         ShowReferenceDialog(dialog);
     }
@@ -1073,14 +1074,7 @@ public sealed partial class InterfaceWindow
         var stamp = liveGuard.Capture();
         if (stamp == null) return;
 #if ADMIN
-        var fresh = await liveApi.GetDraftAsync(stamp.Session.Token, "admin", draftId);
-        liveSelectedAdminDraft = fresh;
-        liveAdminImages.Clear();
-        foreach (var assetId in fresh.MediaIds)
-            liveAdminImages.Add(Maqtoop.Desktop.UI.ImageUtil.FromBytes(await liveApi.GetImageAsync(stamp.Session.Token, "admin", assetId)));
-        await RefreshAdminLiveAsync();
-        liveSelectedAdminDraft = fresh;
-        Navigate("A09", true);
+        await OpenAdminDraftLiveAsync(draftId);
 #else
         await OpenMerchantDraftLiveAsync(draftId);
 #endif
@@ -1091,7 +1085,7 @@ public sealed partial class InterfaceWindow
 #else
     internal Draft? LiveEditingMerchantDraftForTest => liveEditingDraft;
     internal int LiveMerchantBranchCount => liveBranches.Count;
-    internal int LiveMerchantImageCount => liveDraftImages.Count + (merchantImage != null ? 1 : 0);
+    internal int LiveMerchantImageCount => liveDraftImages.Count;
 #endif
     internal Task<bool> LiveLoginForTestAsync(string login, string password) => SignInAndOpenWorkspaceAsync(login, password);
 

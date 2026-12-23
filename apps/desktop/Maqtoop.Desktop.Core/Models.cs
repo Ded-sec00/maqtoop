@@ -7,7 +7,12 @@ public sealed record Session(string Token, DateTimeOffset ExpiresAt, string Logi
     public override string ToString() => $"Session({Role})";
 }
 public sealed record Identity(string AccountId, string LoginName, string Role);
-public sealed record OptionItem(string Id, string Label);
+public sealed record OptionItem(string Id, string Label)
+{
+    public string? Phone {get; init;}
+    public string? City {get; init;}
+    public string? AgreementStatus {get; init;}
+}
 public sealed record Page<T>(IReadOnlyList<T> Items, bool HasMore, string? NextCursor = null);
 public sealed record WarrantyApproval(int OptionIndex, string SaleAmount, string AgreementRef);
 public sealed record WarrantyCommitment(int OptionIndex, string OfferId, string MerchantId, string AgreementRef);
@@ -97,12 +102,18 @@ public static class CatalogIntents
             ["saleAmount"] = saleAmount, ["agreementRef"] = agreementRef
         });
     }
-    public static WriteIntent CreateMerchant(string name) =>
-        WriteIntent.New("POST", ["v1", "admin", "merchants"], new() { ["name"] = name.Trim() });
-    public static WriteIntent CreateBranch(string merchantId, string name, bool isRestaurant = false, string deliveryMode = "maqtoop", bool codEnabled = false, string codMaxRoadKm = "5.00", bool operationsApproved = false, string approvalNote = "") =>
+    public static WriteIntent CreateMerchant(string name,string phone="",string city="",string agreementStatus="unspecified")
+    {
+        var fields=new JsonObject { ["name"]=name.Trim() };
+        if(phone.Trim().Length>0)fields["phone"]=phone.Trim();
+        if(city.Trim().Length>0)fields["city"]=city.Trim();
+        if(agreementStatus!="unspecified")fields["agreementStatus"]=agreementStatus;
+        return WriteIntent.New("POST", ["v1", "admin", "merchants"], fields);
+    }
+    public static WriteIntent CreateBranch(string merchantId, string name, bool isRestaurant = false, string deliveryMode = "maqtoop", bool codEnabled = false, string codMaxRoadKm = "5.00", bool operationsApproved = false, string approvalNote = "", string city="Sanaa") =>
         WriteIntent.New("POST", ["v1", "admin", "merchants", merchantId, "branches"], new()
         {
-            ["name"] = name.Trim(), ["city"] = "Sanaa", ["isRestaurant"] = isRestaurant,
+            ["name"] = name.Trim(), ["city"] = city.Trim(), ["isRestaurant"] = isRestaurant,
             ["deliveryMode"] = deliveryMode, ["codEnabled"] = codEnabled,
             ["codMaxRoadKm"] = codMaxRoadKm, ["operationsApproved"] = operationsApproved, ["approvalNote"] = approvalNote
         });

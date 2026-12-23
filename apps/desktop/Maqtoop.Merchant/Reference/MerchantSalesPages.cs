@@ -29,17 +29,17 @@ public sealed partial class InterfaceWindow
         var ready=Records("ready").Any(r=>Cell(r,"order")==Cell(order,"orderId"));
         foreach (var label in new[]{"مطابقة الصنف","مراجعة الرقم التسلسلي","تغليف الطرد"})
             checklist.Children.Add(new CheckBox { Content = label, IsEnabled = !picked && !ready, IsChecked=ready, Margin = new Thickness(0,6,0,6) });
-        var progress = TradeText(ready?"تم تسجيل الجاهزية":picked?"تم الاستلام":"أكمل القائمة لتأكيد الجاهزية");
+        var progress = TradeText(ready?"تم تسجيل الجاهزية":picked?"استلم المندوب الطرد دون تسجيل قائمة التجهيز.":"أكمل القائمة لتأكيد الجاهزية");
         var amount = order["payable"] == null ? "—" : Money(TradeAmount(Cell(order,"payable")));
         return TradeStack(TradeColumns(TradeStack(TradeText("رقم الطلب"),picker),TradeRefresh()),
             Equal(DashboardCard("الدفع",Cell(order,"paymentMethod")=="cod"?"عند الاستلام":"مسبق",null,"i-card","#E7FAF1",Green),
-                DashboardCard("التجهيز",picked?"انتهى التجهيز":ready?"جاهز":"لم يُستلم",null,"i-box","#EBF4FF","#1760B1"),
+                DashboardCard("التجهيز",ready?"تم التجهيز":picked?"لم تُسجّل الجاهزية":"قيد التجهيز",null,"i-box","#EBF4FF","#1760B1"),
                 DashboardCard("التسليم",state,null,"i-truck","#FFF4D6","#946000"),
                 DashboardCard("المستحق",amount,null,"i-wallet","#FFF4D6","#946000")),
             TradeColumns(TradeStack(
                 TradeCard("منتجات الحصة",TradeRow(true,"المنتج","السعر","التوريد"),
                     TradeRow(false,Cell(order,"skuName"),Cell(order,"price"),Cell(order,"supply"))),
-                TradeCard("تجهيز القطعة",checklist,progress,TradeButton("مراجعة التجهيز",() => {
+                TradeCard("تجهيز القطعة",checklist,progress,picked || ready ? new Border() : TradeButton("مراجعة التجهيز",() => {
                     var done = checklist.Children.OfType<CheckBox>().Count(c => c.IsChecked == true);
                     if(done!=3 || picked || ready){progress.Text=ready?"تم تسجيل الجاهزية":$"اكتمل {done} من 3";return;}
                     ReviewRecord(new(){["action"]="ready",["order"]=Cell(order,"orderId")},"تأكيد الجاهزية",Cell(order,"skuName")+" · "+Cell(order,"orderId"));
@@ -159,8 +159,9 @@ public sealed partial class InterfaceWindow
             ? Money(n*TradeAmount(Cell(sale,"unitAmount"))) : "راجع الكمية";
         units.TextChanged+=(_,_)=>Estimate();
         Estimate();
-        var previous=Records("exchange").Where(r=>Cell(r,"invoice")==Cell(sale,"id")).Sum(r=>Units(r));
+        var previous=Records("exchange").Where(r=>Cell(r,"invoice")==Cell(sale,"id") && Cell(r,"state") is not ("rejected" or "cancelled")).Sum(r=>Units(r));
         var status = TradeText($"قيد المعالجة {previous} · المتبقي {Units(sale)-previous}");
+        units.TextChanged+=(_,_)=>status.Text=$"قيد المعالجة {previous} · المتبقي {Units(sale)-previous}";
         void Inspect()
         {
             if (!int.TryParse(NormalizeDecimalInput(units.Text),out var count) || count < 1 || count > Units(sale)-previous)
@@ -168,8 +169,11 @@ public sealed partial class InterfaceWindow
                 status.Text = "أدخل كمية صحيحة ضمن الكمية المباعة";
                 return;
             }
-            var serial = TradeInput("الرقم التسلسلي");
+            var serial = TradeInput("الرقم التسلسلي",trade.ReturnSerial);
+            serial.TextChanged+=(_,_)=>trade.ReturnSerial=serial.Text;
             var condition = TradePicker("حالة القطعة","يحتاج إلى فحص فني","سليم","تالف");
+            condition.SelectedIndex=trade.ReturnCondition;
+            condition.SelectionChanged+=(_,_)=>trade.ReturnCondition=condition.SelectedIndex;
             TradeDialog("فحص القطعة",TradeStack(TradeText(Cell(sale,"title"),15,true),
                 TradeText("الرقم التسلسلي"),serial,condition,
                 TradeText("تسجيل طلب للفحص دون رد نقدي أو إعادة القطعة للمخزون المتاح."),
